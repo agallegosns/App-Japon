@@ -63,10 +63,11 @@ function Session({ lessonId }: { lessonId: string }) {
   const [hint, setHint] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [seconds, setSeconds] = useState(0);
-  const [level, setLevel] = useState(0);
+  const [speaking, setSpeaking] = useState(false);
   const recorder = useRef<VoiceRecorder | null>(null);
   const saved = useRef(false);
   const timer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+  const speechId = useRef(0);
   const lastWav = useRef<Uint8Array<ArrayBuffer> | null>(null);
 
   const step = steps[index];
@@ -106,7 +107,17 @@ function Session({ lessonId }: { lessonId: string }) {
 
   const say = (text: string, rate = 1) => {
     unlockSpeech();
-    speak(text, 'ja', { rate }).catch((e: unknown) => setError(errorMessage(e)));
+    const id = ++speechId.current;
+    setSpeaking(true);
+    speak(text, 'ja', { rate })
+      .catch((e: unknown) => setError(errorMessage(e)))
+      .finally(() => {
+        if (speechId.current === id) setSpeaking(false);
+      });
+  };
+  const hush = () => {
+    stopSpeaking();
+    setSpeaking(false);
   };
 
   const enterStep = (nextIndex: number) => {
@@ -134,7 +145,7 @@ function Session({ lessonId }: { lessonId: string }) {
   const begin = async () => {
     setError(null);
     unlockSpeech();
-    stopSpeaking();
+    hush();
     try {
       // Se comprueba que el servidor está listo antes de grabar, para no hablar en vano.
       if (!(await ai.get())) throw new Error('Las lecciones necesitan «Compartir con tu pareja» activado.');
@@ -144,7 +155,7 @@ function Session({ lessonId }: { lessonId: string }) {
     }
     const rec = new VoiceRecorder();
     try {
-      await rec.start(() => void stop(), setLevel);
+      await rec.start(() => void stop());
     } catch (e) {
       setError(e instanceof VoiceError ? e.message : errorMessage(e));
       return;
@@ -161,7 +172,6 @@ function Session({ lessonId }: { lessonId: string }) {
     if (!rec || !step) return;
     recorder.current = null;
     clearInterval(timer.current);
-    setLevel(0);
     setPhase('working');
     try {
       const recording = await rec.stop();
@@ -290,12 +300,20 @@ function Session({ lessonId }: { lessonId: string }) {
         )}
         {canSpeak() && reveal && (
           <div className="icon-row">
-            <Button small icon={<Volume2 size={16} />} onClick={() => say(item.ja)}>
-              Escuchar
-            </Button>
-            <Button small icon={<Turtle size={16} />} onClick={() => say(item.ja, 0.6)}>
-              Más lento
-            </Button>
+            {speaking ? (
+              <Button small icon={<Square size={16} />} onClick={hush}>
+                Parar
+              </Button>
+            ) : (
+              <>
+                <Button small icon={<Volume2 size={16} />} onClick={() => say(item.ja)}>
+                  Escuchar
+                </Button>
+                <Button small icon={<Turtle size={16} />} onClick={() => say(item.ja, 0.6)}>
+                  Más lento
+                </Button>
+              </>
+            )}
           </div>
         )}
         {phase === 'feedback' && feedback && (
@@ -347,7 +365,7 @@ function Session({ lessonId }: { lessonId: string }) {
 
       {phase === 'recording' && (
         <div className="mic-zone">
-          <div className="mic-stage" style={{ ['--lvl' as string]: level.toFixed(2) }}>
+          <div className="mic-stage">
             <span className="mic-ring" aria-hidden="true" />
             <button type="button" className="mic-circle rec" aria-label="Terminar" onClick={() => void stop()}>
               <Square size={30} aria-hidden="true" />
@@ -355,7 +373,7 @@ function Session({ lessonId }: { lessonId: string }) {
           </div>
           <div className="meter" aria-hidden="true">
             {BAR_SHAPE.map((w, i) => (
-              <span key={i} style={{ height: `${Math.max(8, Math.round(level * w * 100))}%` }} />
+              <span key={i} style={{ ['--w' as string]: w, animationDelay: `${i * 90}ms` }} />
             ))}
           </div>
           <span role="status" aria-live="polite" className="muted small">

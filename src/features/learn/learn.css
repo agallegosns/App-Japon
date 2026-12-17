@@ -391,8 +391,17 @@
   border-radius: 50%;
   background: var(--c-accent);
   opacity: 0.25;
-  transform: scale(calc(1 + var(--lvl, 0) * 1.1));
-  transition: transform 0.08s linear;
+  animation: ring 1.3s ease-out infinite;
+}
+@keyframes ring {
+  from {
+    transform: scale(1);
+    opacity: 0.35;
+  }
+  to {
+    transform: scale(1.7);
+    opacity: 0;
+  }
 }
 .meter {
   display: flex;
@@ -406,7 +415,13 @@
   min-height: 0.25rem;
   border-radius: var(--r-full);
   background: var(--c-accent);
-  transition: height 0.08s linear;
+  height: 30%;
+  animation: wave 0.9s ease-in-out infinite;
+}
+@keyframes wave {
+  50% {
+    height: calc(var(--w, 0.6) * 100%);
+  }
 }
 .thinking {
   display: inline-flex;
@@ -438,7 +453,8 @@
   .auto-next {
     animation: none;
   }
-  .mic-ring {
-    transition: none;
+  .mic-ring,
+  .meter span {
+    animation: none;
   }
 }

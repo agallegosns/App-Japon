@@ -15,6 +15,7 @@ const WARMUP_MS = 400;
 /** Y al pulsar «terminar» se sigue grabando un momento, para no cortar la última sílaba. */
 const TAIL_MS = 450;
 const PAD_MS = 300;
+const STOP_TIMEOUT_MS = 3000;
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export type VoiceErrorKind = 'unsupported' | 'denied' | 'empty' | 'failed';
@@ -70,11 +71,9 @@ export class VoiceRecorder {
   private chunks: Blob[] = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stopped: Promise<Blob> | null = null;
-  private meterTimer: ReturnType<typeof setInterval> | undefined;
-  private meterCtx: AudioContext | null = null;
 
   /** `onAutoStop` se llama si se alcanza el máximo de duración (la grabación se detiene sola). */
-  async start(onAutoStop?: () => void, onLevel?: (level: number) => void): Promise<void> {
+  async start(onAutoStop?: () => void): Promise<void> {
     if (!canRecord()) throw new VoiceError('Este navegador no permite grabar voz dentro de la app.', 'unsupported');
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
@@ -95,7 +94,6 @@ export class VoiceRecorder {
       recorder.onstop = () => resolve(new Blob(this.chunks, { type: recorder.mimeType || mime || 'audio/mp4' }));
     });
     recorder.start();
-    if (onLevel) this.startMeter(onLevel);
     await wait(WARMUP_MS);
     this.timer = setTimeout(() => {
       if (recorder.state === 'recording') {
@@ -105,33 +103,7 @@ export class VoiceRecorder {
     }, MAX_RECORD_SECONDS * 1000);
   }
 
-  /** Medidor de volumen en vivo (solo para la pantalla: no afecta a lo que se graba). Si el navegador no lo permite, no pasa nada. */
-  private startMeter(onLevel: (level: number) => void): void {
-    try {
-      const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!Ctx || !this.stream) return;
-      const ctx = new Ctx();
-      this.meterCtx = ctx;
-      void ctx.resume().catch(() => undefined);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 512;
-      ctx.createMediaStreamSource(this.stream).connect(analyser);
-      const data = new Uint8Array(analyser.fftSize);
-      this.meterTimer = setInterval(() => {
-        analyser.getByteTimeDomainData(data);
-        let sum = 0;
-        for (const v of data) sum += ((v - 128) / 128) ** 2;
-        onLevel(Math.min(1, Math.sqrt(sum / data.length) * 5));
-      }, 70);
-    } catch {
-      /* sin medidor */
-    }
-  }
-
   private release(): void {
-    clearInterval(this.meterTimer);
-    void this.meterCtx?.close().catch(() => undefined);
-    this.meterCtx = null;
     clearTimeout(this.timer);
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
@@ -146,7 +118,11 @@ export class VoiceRecorder {
       await wait(TAIL_MS);
       if (recorder.state === 'recording') recorder.stop();
     }
-    const blob = await stopped;
+    // Si el navegador no avisara de que ha parado, se sigue con lo grabado hasta ahora en vez de quedarse esperando.
+    const fallback = new Promise<Blob>((resolve) =>
+      setTimeout(() => resolve(new Blob(this.chunks, { type: recorder.mimeType || 'audio/mp4' })), STOP_TIMEOUT_MS),
+    );
+    const blob = await Promise.race([stopped, fallback]);
     this.release();
     this.recorder = null;
     this.stopped = null;
