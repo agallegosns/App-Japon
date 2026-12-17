@@ -79,7 +79,7 @@ app nunca se recarga sola y las actualizaciones no tocan tus datos.
 | 3. Reservas, itinerario y almacenamiento | Hecha. Pendiente de verificar en dispositivo. |
 | v0.4.0: escalas, aeropuertos, alojamiento por día, sin códigos | Hecha. Probada en CI; pendiente de verificar en dispositivo. |
 | Traductor con cámara | Hecho. La cámara, el OCR y la traducción en línea están pendientes de verificar en iPhone. |
-| Curso de japonés hablado (v0.12.0) | Hecho y probado con micrófono e IA simulados (300 tests, Chromium). Pendiente de verificar en iPhone: que Whisper entienda bien tu japonés y que la voz japonesa del iPhone esté instalada. |
+| Curso de japonés hablado (v0.12.1) | Hecho y probado con micrófono e IA simulados (300 tests, Chromium). Pendiente de verificar en iPhone: que Whisper entienda bien tu japonés y que la voz japonesa del iPhone esté instalada. |
 | Traductor por voz y texto (v0.10.0) | Hecho y probado con micrófono simulado en Chromium; la IA real (Whisper, m2m100) y el iPhone están pendientes de verificar. |
 | Mapa | Pendiente (con conexión). |
 

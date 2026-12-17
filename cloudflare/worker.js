@@ -135,6 +135,7 @@ export default {
       if (url.pathname === '/v1/ai/stt' && request.method === 'POST') {
         const room = url.searchParams.get('room');
         const lang = url.searchParams.get('lang');
+        const hint = (url.searchParams.get('prompt') || '').slice(0, 300);
         if (!validRoom(room) || !Object.prototype.hasOwnProperty.call(AI_LANG_CODES, lang)) return json({ error: 'Datos no válidos.' }, 400, cors);
         if (!env.AI) return json({ error: NO_AI }, 501, cors);
         if (!(await isMember(kv, room))) return json({ error: NO_ROOM }, 401, cors);
@@ -142,8 +143,20 @@ export default {
         if (declared > MAX_AUDIO_BYTES) return json({ error: 'Audio demasiado largo.' }, 413, cors);
         const audio = new Uint8Array(await request.arrayBuffer());
         if (audio.byteLength < 1000 || audio.byteLength > MAX_AUDIO_BYTES) return json({ error: 'Audio no válido.' }, 413, cors);
+        const base = { audio: toBase64(audio), language: AI_LANG_CODES[lang], task: 'transcribe' };
         try {
-          const res = await env.AI.run('@cf/openai/whisper-large-v3-turbo', { audio: toBase64(audio), language: AI_LANG_CODES[lang], task: 'transcribe' });
+          let res;
+          if (hint) {
+            // La pista (vocabulario esperado) ayuda a escribir bien las palabras; si el modelo no la admitiera, se repite sin ella.
+            try {
+              res = await env.AI.run('@cf/openai/whisper-large-v3-turbo', { ...base, initial_prompt: hint });
+            } catch (e) {
+              if (/limit|quota|429|neurons|exceeded/i.test(String((e && e.message) || e))) throw e;
+              res = await env.AI.run('@cf/openai/whisper-large-v3-turbo', base);
+            }
+          } else {
+            res = await env.AI.run('@cf/openai/whisper-large-v3-turbo', base);
+          }
           return json({ text: String((res && res.text) || '').trim() }, 200, cors);
         } catch (e) {
           return aiErrorResponse(e, cors);
