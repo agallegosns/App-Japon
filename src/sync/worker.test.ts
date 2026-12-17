@@ -26,9 +26,9 @@ const item = (k: string, u: number, d: 0 | 1 = 0, v = '{"iv":"x","ct":"y"}') => 
 describe('servidor de sincronización', () => {
   it('responde al ping y avisa si falta el almacén', async () => {
     const ok = await worker.fetch(new Request(BASE + '/v1/ping'), env().env);
-    expect(await ok.json()).toEqual({ ok: true, version: 1, kv: true });
+    expect(await ok.json()).toEqual({ ok: true, version: 2, kv: true });
     const sin = await worker.fetch(new Request(BASE + '/v1/ping'), {});
-    expect(await sin.json()).toEqual({ ok: true, version: 1, kv: false });
+    expect(await sin.json()).toEqual({ ok: true, version: 2, kv: false });
     const r = await post({}, '/v1/list', { room: ROOM_A });
     expect(r.status).toBe(500);
     expect(r.body.error).toMatch(/DATA/);
@@ -158,5 +158,116 @@ describe('servidor de sincronización', () => {
     const r = await post({ DATA: kv }, '/v1/put', { room: ROOM_A, items: [item('days:a', 1)] });
     expect(r.status).toBe(500);
     expect(JSON.stringify(r.body)).not.toContain('secreto-interno');
+  });
+});
+
+describe('IA del servidor (voz y traducción)', () => {
+  type Call = { model: string; input: Record<string, unknown> };
+  function aiEnv(handler?: (model: string, input: Record<string, unknown>) => unknown) {
+    const kv = new FakeKV();
+    const calls: Call[] = [];
+    const AI = {
+      run: async (model: string, input: Record<string, unknown>) => {
+        calls.push({ model, input });
+        if (handler) return handler(model, input);
+        return model.includes('whisper') ? { text: ' こんにちは ' } : { translated_text: 'Hola' };
+      },
+    };
+    return { kv, calls, env: { DATA: kv, AI } as Record<string, unknown> };
+  }
+  const wav = (n = 5000): Uint8Array<ArrayBuffer> => new Uint8Array(new ArrayBuffer(n)).fill(3);
+  const stt = (e: Record<string, unknown>, room: string, lang: string, bytes: Uint8Array<ArrayBuffer> = wav()) =>
+    worker.fetch(new Request(`${BASE}/v1/ai/stt?room=${room}&lang=${lang}`, { method: 'POST', body: bytes, headers: { Origin: ORIGIN, 'Content-Type': 'audio/wav' } }), e);
+
+  it('registra la sala y la lista no la enseña como dato', async () => {
+    const { env: e, kv } = aiEnv();
+    expect((await post(e, '/v1/join', { room: ROOM_A })).body).toEqual({ ok: true });
+    expect(await kv.get(`${ROOM_A}:meta`)).not.toBeNull();
+    expect((await post(e, '/v1/list', { room: ROOM_A })).body.items).toEqual([]);
+  });
+
+  it('traduce solo para salas registradas', async () => {
+    const { env: e, calls } = aiEnv();
+    const sinRegistro = await post(e, '/v1/ai/translate', { room: ROOM_A, text: 'こんにちは', from: 'ja', to: 'es' });
+    expect(sinRegistro.status).toBe(401);
+    expect(calls).toHaveLength(0);
+    await post(e, '/v1/join', { room: ROOM_A });
+    const ok = await post(e, '/v1/ai/translate', { room: ROOM_A, text: ' こんにちは ', from: 'ja', to: 'es' });
+    expect(ok.status).toBe(200);
+    expect(ok.body.text).toBe('Hola');
+    expect(calls[0]).toEqual({ model: '@cf/meta/m2m100-1.2b', input: { text: 'こんにちは', source_lang: 'japanese', target_lang: 'spanish' } });
+    // Otra sala no registrada sigue sin acceso.
+    expect((await post(e, '/v1/ai/translate', { room: ROOM_B, text: 'a', from: 'ja', to: 'es' })).status).toBe(401);
+  });
+
+  it('prueba con códigos de idioma si el modelo rechaza los nombres', async () => {
+    const { env: e, calls } = aiEnv((_m, input) => {
+      if (input.source_lang === 'japanese') throw new Error('invalid language');
+      return { translated_text: 'Gracias' };
+    });
+    await post(e, '/v1/join', { room: ROOM_A });
+    const r = await post(e, '/v1/ai/translate', { room: ROOM_A, text: 'ありがとう', from: 'ja', to: 'es' });
+    expect(r.body.text).toBe('Gracias');
+    expect(calls[1]?.input).toMatchObject({ source_lang: 'ja', target_lang: 'es' });
+  });
+
+  it('valida los datos de la traducción', async () => {
+    const { env: e } = aiEnv();
+    await post(e, '/v1/join', { room: ROOM_A });
+    for (const body of [
+      { text: '', from: 'ja', to: 'es' },
+      { text: 'x'.repeat(1001), from: 'ja', to: 'es' },
+      { text: 'a', from: 'ja', to: 'ja' },
+      { text: 'a', from: 'fr', to: 'es' },
+      { text: 'a', from: '__proto__', to: 'es' },
+      { text: 5, from: 'ja', to: 'es' },
+    ]) {
+      expect((await post(e, '/v1/ai/translate', { room: ROOM_A, ...body })).status).toBe(400);
+    }
+  });
+
+  it('explica si falta activar la IA y no filtra detalles internos al fallar', async () => {
+    const kv = new FakeKV();
+    const sinIa = { DATA: kv } as Record<string, unknown>;
+    await post(sinIa, '/v1/join', { room: ROOM_A });
+    const r = await post(sinIa, '/v1/ai/translate', { room: ROOM_A, text: 'a', from: 'ja', to: 'es' });
+    expect(r.status).toBe(501);
+    expect(r.body.error).toMatch(/Workers AI/);
+
+    const roto = aiEnv(() => {
+      throw new Error('secreto interno 5006');
+    });
+    await post(roto.env, '/v1/join', { room: ROOM_A });
+    const f = await post(roto.env, '/v1/ai/translate', { room: ROOM_A, text: 'a', from: 'ja', to: 'es' });
+    expect(f.status).toBe(502);
+    expect(JSON.stringify(f.body)).not.toMatch(/secreto/);
+    const cuota = aiEnv(() => {
+      throw new Error('daily neurons limit exceeded');
+    });
+    await post(cuota.env, '/v1/join', { room: ROOM_A });
+    expect((await post(cuota.env, '/v1/ai/translate', { room: ROOM_A, text: 'a', from: 'ja', to: 'es' })).status).toBe(429);
+  });
+
+  it('transcribe audio con Whisper (base64) solo para salas registradas', async () => {
+    const { env: e, calls } = aiEnv();
+    expect((await stt(e, ROOM_A, 'ja')).status).toBe(401);
+    await post(e, '/v1/join', { room: ROOM_A });
+    const res = await stt(e, ROOM_A, 'ja', new Uint8Array([1, 2, 3, ...new Uint8Array(2000)]).slice());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ text: 'こんにちは' });
+    const input = calls[0]?.input as { audio: string; language: string; task: string };
+    expect(calls[0]?.model).toBe('@cf/openai/whisper-large-v3-turbo');
+    expect(input.language).toBe('ja');
+    expect(input.task).toBe('transcribe');
+    expect(Array.from(atob(input.audio.slice(0, 4)), (c) => c.charCodeAt(0))).toEqual([1, 2, 3]);
+  });
+
+  it('rechaza audios demasiado cortos o largos y parámetros inválidos', async () => {
+    const { env: e } = aiEnv();
+    await post(e, '/v1/join', { room: ROOM_A });
+    expect((await stt(e, ROOM_A, 'ja', new Uint8Array(10))).status).toBe(413);
+    expect((await stt(e, ROOM_A, 'ja', new Uint8Array(3 * 1024 * 1024))).status).toBe(413);
+    expect((await stt(e, ROOM_A, 'fr')).status).toBe(400);
+    expect((await stt(e, 'zz', 'ja')).status).toBe(400);
   });
 });

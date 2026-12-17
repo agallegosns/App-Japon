@@ -1,0 +1,33 @@
+.tr-mic {
+  min-height: 4.5rem;
+  font-size: var(--fs-lg);
+}
+.tr-rec-dot {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+  background: var(--c-accent);
+  animation: tr-pulse 1.1s ease-in-out infinite;
+}
+@keyframes tr-pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tr-rec-dot {
+    animation: none;
+  }
+}
+.tr-big {
+  font-size: 1.75rem;
+  line-height: 1.35;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.tr-bubble-me {
+  border-left: 4px solid var(--c-accent);
+}
+.tr-bubble-other {
+  border-left: 4px solid var(--c-border-strong);
+}

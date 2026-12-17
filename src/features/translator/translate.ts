@@ -50,8 +50,8 @@ interface MyMemoryResponse {
   quotaFinished?: boolean;
 }
 
-async function translateChunk(text: string, email: string, signal?: AbortSignal): Promise<string> {
-  const params = new URLSearchParams({ q: text, langpair: 'ja|es' });
+async function translateChunk(text: string, email: string, langpair: string, signal?: AbortSignal): Promise<string> {
+  const params = new URLSearchParams({ q: text, langpair });
   if (email) params.set('de', email);
   let res: Response;
   try {
@@ -77,11 +77,54 @@ async function translateChunk(text: string, email: string, signal?: AbortSignal)
   return decodeEntities(translated);
 }
 
-/** Traduce un texto (lo parte en trozos de ≤ 450 bytes si hace falta). */
+export type Lang = 'es' | 'ja';
+
+/** Traduce con MyMemory en cualquier dirección (lo parte en trozos de ≤ 450 bytes si hace falta). */
+async function translateWithMyMemory(text: string, from: Lang, to: Lang, opts: { email?: string; signal?: AbortSignal }): Promise<string> {
+  const parts: string[] = [];
+  for (const chunk of chunkText(text)) parts.push(await translateChunk(chunk, opts.email ?? '', `${from}|${to}`, opts.signal));
+  return parts.join(' ').trim();
+}
+
+export interface AiTranslator {
+  translate(text: string, from: Lang, to: Lang): Promise<string>;
+}
+
+export interface Translated {
+  text: string;
+  /** Qué servicio tradujo: la IA del propio servidor o MyMemory. */
+  engine: 'ia' | 'mymemory';
+}
+
+/**
+ * Traduce japonés ↔ español. Si hay IA propia disponible (Worker con Workers AI) la usa primero; si falla o no está,
+ * cae a MyMemory. Solo viaja el texto, nunca fotos ni audio.
+ */
+export async function translateText(
+  text: string,
+  from: Lang,
+  to: Lang,
+  opts: { email?: string; signal?: AbortSignal; ai?: AiTranslator | null } = {},
+): Promise<Translated> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false)
+    throw new TranslateError('Sin conexión en este momento.', 'offline');
+  const clean = text.trim();
+  if (!clean) throw new TranslateError('No hay texto que traducir.', 'service');
+  if (opts.ai && clean.length <= 1000) {
+    try {
+      const out = (await opts.ai.translate(clean, from, to)).trim();
+      if (out) return { text: out, engine: 'ia' };
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') throw e;
+      // La IA no está disponible o falló: se usa el servicio de respaldo.
+    }
+  }
+  return { text: await translateWithMyMemory(clean, from, to, opts), engine: 'mymemory' };
+}
+
+/** Traduce un texto japonés al español (usado por la cámara). */
 export async function translateJaToEs(text: string, opts: { email?: string; signal?: AbortSignal } = {}): Promise<string> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false)
     throw new TranslateError('Sin conexión en este momento.', 'offline');
-  const parts: string[] = [];
-  for (const chunk of chunkText(text)) parts.push(await translateChunk(chunk, opts.email ?? '', opts.signal));
-  return parts.join(' ').trim();
+  return translateWithMyMemory(text, 'ja', 'es', opts);
 }

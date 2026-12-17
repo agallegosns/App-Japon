@@ -103,6 +103,23 @@ export class SyncApi {
     }
   }
 
+  /** Registra la sala en el servidor para poder usar la IA (voz y traducción). No guarda ningún dato del viaje. */
+  async join(room: string): Promise<void> {
+    await this.post('/v1/join', { room });
+  }
+
+  /** Traduce texto con la IA del propio servidor (m2m100). Solo el texto sale del móvil. */
+  async aiTranslate(room: string, text: string, from: 'es' | 'ja', to: 'es' | 'ja'): Promise<string> {
+    const res = await this.post<{ text: string }>('/v1/ai/translate', { room, text, from, to });
+    return res.text;
+  }
+
+  /** Transcribe un audio WAV (16 kHz, mono) con Whisper. El audio no se guarda en el servidor. */
+  async aiTranscribe(room: string, wav: Uint8Array<ArrayBuffer>, lang: 'es' | 'ja'): Promise<string> {
+    const res = await this.request(`/v1/ai/stt?room=${room}&lang=${lang}`, { method: 'POST', body: wav, headers: { 'Content-Type': 'audio/wav' } }, 60_000);
+    return ((await res.json()) as { text: string }).text;
+  }
+
   wipe(room: string): Promise<{ deleted: number; complete: boolean }> {
     return this.post('/v1/wipe', { room });
   }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { decodeEntities, translateJaToEs, TranslateError } from './translate';
+import { decodeEntities, translateJaToEs, translateText, TranslateError } from './translate';
 
 function mockFetch(body: unknown, init: { status?: number } = {}) {
   const fn = vi.fn(async () => new Response(JSON.stringify(body), { status: init.status ?? 200 }));
@@ -63,5 +63,29 @@ describe('traducción japonés → español', () => {
     Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
     await expect(translateJaToEs('駅')).rejects.toBeInstanceOf(TranslateError);
     expect(fn).not.toHaveBeenCalled();
+  });
+});
+
+describe('traducción en las dos direcciones con IA propia y respaldo', () => {
+  it('usa la IA si responde y no toca MyMemory', async () => {
+    const fn = mockFetch({});
+    const ai = { translate: vi.fn(async () => ' Hola ') };
+    await expect(translateText('こんにちは', 'ja', 'es', { ai })).resolves.toEqual({ text: 'Hola', engine: 'ia' });
+    expect(ai.translate).toHaveBeenCalledWith('こんにちは', 'ja', 'es');
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('si la IA falla o no hay, cae a MyMemory con el par de idiomas correcto', async () => {
+    const fn = mockFetch({ responseData: { translatedText: 'ありがとう' }, responseStatus: 200 });
+    const ai = { translate: vi.fn(async () => { throw new Error('sin cuota'); }) };
+    await expect(translateText('Gracias', 'es', 'ja', { ai })).resolves.toEqual({ text: 'ありがとう', engine: 'mymemory' });
+    expect(new URL(String((fn.mock.calls[0] as unknown[])[0])).searchParams.get('langpair')).toBe('es|ja');
+    await expect(translateText('Gracias', 'es', 'ja', { ai: null })).resolves.toMatchObject({ engine: 'mymemory' });
+  });
+
+  it('textos vacíos y falta de conexión dan un error claro', async () => {
+    await expect(translateText('   ', 'ja', 'es')).rejects.toBeInstanceOf(TranslateError);
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+    await expect(translateText('駅', 'ja', 'es')).rejects.toMatchObject({ kind: 'offline' });
   });
 });

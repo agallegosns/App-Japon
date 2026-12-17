@@ -30,6 +30,7 @@ const listeners = new Set<() => void>();
 let running: Promise<SyncResult | null> | null = null;
 let pending = false;
 let credsCache: { code: string; creds: Credentials } | null = null;
+let registeredRoom: string | null = null;
 
 function loadConfig(): SyncConfig | null {
   try {
@@ -84,6 +85,7 @@ export function useSync(): SyncState {
 export function resetSyncForTests(testApi?: SyncApi): void {
   api = testApi ?? new SyncApi(SYNC_URL);
   credsCache = null;
+  registeredRoom = null;
   running = null;
   pending = false;
   persist(null);
@@ -101,6 +103,17 @@ export function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** Avisa una vez al servidor de que esta sala existe (así puede usar la IA). Si el servidor es antiguo, no pasa nada. */
+async function registerRoom(room: string): Promise<void> {
+  if (registeredRoom === room) return;
+  try {
+    await api.join(room);
+    registeredRoom = room;
+  } catch {
+    // Un servidor sin la versión 2 no tiene /v1/join: la sincronización sigue igual; solo la IA no estará disponible.
+  }
+}
+
 /** Sincroniza ahora. Si ya hay una en marcha, espera a esa y vuelve a pasar una vez más (por si hubo cambios entre medias). */
 export function runSync(db: NihonDB, mode: SyncMode = 'normal'): Promise<SyncResult | null> {
   const config = state.config;
@@ -112,7 +125,9 @@ export function runSync(db: NihonDB, mode: SyncMode = 'normal'): Promise<SyncRes
   set({ syncing: true, error: null });
   running = (async () => {
     try {
-      const result = await syncNow(db, api, await credentials(config.code), mode);
+      const creds = await credentials(config.code);
+      await registerRoom(creds.room);
+      const result = await syncNow(db, api, creds, mode);
       const next = { code: config.code, lastSyncAt: Date.now() };
       persist(next);
       set({ config: next, error: null, warnings: result.warnings });
@@ -165,14 +180,33 @@ export async function joinSharing(db: NihonDB, code: string, replaceLocal: boole
   const config = { code, lastSyncAt: null };
   persist(config);
   credsCache = null;
+  registeredRoom = null;
   set({ config, error: null, warnings: [] });
   return runSync(db, replaceLocal ? 'replaceLocal' : 'normal');
+}
+
+export interface AiClient {
+  translate(text: string, from: 'es' | 'ja', to: 'es' | 'ja'): Promise<string>;
+  transcribe(wav: Uint8Array<ArrayBuffer>, lang: 'es' | 'ja'): Promise<string>;
+}
+
+/** Cliente de la IA del servidor, o null si todavía no se ha activado «Compartir con tu pareja» (no hay sala). */
+export async function getAiClient(): Promise<AiClient | null> {
+  const config = state.config;
+  if (!config) return null;
+  const { room } = await credentials(config.code);
+  await registerRoom(room);
+  return {
+    translate: (text, from, to) => api.aiTranslate(room, text, from, to),
+    transcribe: (wav, lang) => api.aiTranscribe(room, wav, lang),
+  };
 }
 
 /** Deja de compartir en este móvil (no borra nada, ni aquí ni en la nube). */
 export function stopSharing(): void {
   persist(null);
   credsCache = null;
+  registeredRoom = null;
   set({ config: null, error: null, warnings: [] });
 }
 

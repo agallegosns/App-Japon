@@ -6,7 +6,7 @@
 //
 // Enlace obligatorio (Settings → Bindings): un KV namespace con el nombre de variable DATA.
 
-const VERSION = 1;
+const VERSION = 2;
 const DEFAULT_ORIGINS = ['https://agallegosns.github.io'];
 
 const ROOM_RE = /^[a-f0-9]{64}$/;
@@ -19,6 +19,33 @@ const MAX_BLOB_BYTES = 20 * 1024 * 1024; // un adjunto cifrado (KV admite 25 MB)
 const MAX_GET = 40;
 const MAX_PUT = 20; // cada registro cuesta una lectura y una escritura: el plan gratuito limita las operaciones por petición
 const MAX_LIST_PAGES = 5;
+
+// ---- IA (Workers AI): traducción y voz. Solo para salas registradas (las de quien tiene el código del viaje). ----
+const MAX_AI_TEXT = 1000;
+const MAX_AUDIO_BYTES = 2.5 * 1024 * 1024; // ≈ 75 s de audio WAV 16 kHz mono
+const AI_LANGS = { es: 'spanish', ja: 'japanese' };
+const AI_LANG_CODES = { es: 'es', ja: 'ja' };
+const NO_ROOM = 'Esta sala no está registrada. Abre «Compartir con tu pareja» y sincroniza una vez.';
+const NO_AI = 'Falta activar Workers AI (enlace AI) en el Worker.';
+
+function toBase64(bytes) {
+  let bin = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) bin += String.fromCharCode(...bytes.subarray(i, i + step));
+  return btoa(bin);
+}
+
+function aiErrorResponse(e, cors) {
+  const msg = String((e && e.message) || e || '');
+  if (/limit|quota|429|neurons|exceeded/i.test(msg)) {
+    return json({ error: 'Se ha agotado el límite diario gratuito de la IA. Vuelve a probar mañana.' }, 429, cors);
+  }
+  return json({ error: 'La IA no pudo completar la petición. Inténtalo de nuevo.' }, 502, cors);
+}
+
+async function isMember(kv, room) {
+  return (await kv.get(`${room}:meta`)) !== null;
+}
 
 function allowedOrigins(env) {
   const custom = typeof env.ALLOWED_ORIGINS === 'string' ? env.ALLOWED_ORIGINS : '';
@@ -104,12 +131,66 @@ export default {
         return json({ error: 'Método no permitido.' }, 405, cors);
       }
 
+      // ---- IA: de voz a texto (audio WAV en el cuerpo) ----
+      if (url.pathname === '/v1/ai/stt' && request.method === 'POST') {
+        const room = url.searchParams.get('room');
+        const lang = url.searchParams.get('lang');
+        if (!validRoom(room) || !Object.prototype.hasOwnProperty.call(AI_LANG_CODES, lang)) return json({ error: 'Datos no válidos.' }, 400, cors);
+        if (!env.AI) return json({ error: NO_AI }, 501, cors);
+        if (!(await isMember(kv, room))) return json({ error: NO_ROOM }, 401, cors);
+        const declared = Number(request.headers.get('Content-Length') || '0');
+        if (declared > MAX_AUDIO_BYTES) return json({ error: 'Audio demasiado largo.' }, 413, cors);
+        const audio = new Uint8Array(await request.arrayBuffer());
+        if (audio.byteLength < 1000 || audio.byteLength > MAX_AUDIO_BYTES) return json({ error: 'Audio no válido.' }, 413, cors);
+        try {
+          const res = await env.AI.run('@cf/openai/whisper-large-v3-turbo', { audio: toBase64(audio), language: AI_LANG_CODES[lang], task: 'transcribe' });
+          return json({ text: String((res && res.text) || '').trim() }, 200, cors);
+        } catch (e) {
+          return aiErrorResponse(e, cors);
+        }
+      }
+
       if (request.method !== 'POST') return json({ error: 'No encontrado.' }, 404, cors);
       const parsed = await readJson(request);
       if (parsed.error) return json({ error: parsed.error }, parsed.status, cors);
       const body = parsed.body;
       if (!validRoom(body.room)) return json({ error: 'Sala no válida.' }, 400, cors);
       const prefix = `${body.room}:`;
+
+      // ---- registrar la sala (la que usa el código del viaje) para poder usar la IA ----
+      if (url.pathname === '/v1/join') {
+        if ((await kv.get(`${prefix}meta`)) === null) await kv.put(`${prefix}meta`, '1');
+        return json({ ok: true }, 200, cors);
+      }
+
+      // ---- IA: traducir texto ----
+      if (url.pathname === '/v1/ai/translate') {
+        const { text, from, to } = body;
+        const known = (l) => typeof l === 'string' && Object.prototype.hasOwnProperty.call(AI_LANGS, l);
+        if (typeof text !== 'string' || !known(from) || !known(to) || from === to) return json({ error: 'Datos no válidos.' }, 400, cors);
+        const clean = text.trim();
+        if (clean.length === 0 || clean.length > MAX_AI_TEXT) return json({ error: 'El texto debe tener entre 1 y 1000 caracteres.' }, 400, cors);
+        if (!env.AI) return json({ error: NO_AI }, 501, cors);
+        if (!(await isMember(kv, body.room))) return json({ error: NO_ROOM }, 401, cors);
+        // La documentación usa nombres de idioma («spanish»); si el modelo los rechazara, se prueba con códigos («es»).
+        const attempts = [
+          { source_lang: AI_LANGS[from], target_lang: AI_LANGS[to] },
+          { source_lang: AI_LANG_CODES[from], target_lang: AI_LANG_CODES[to] },
+        ];
+        let lastError;
+        for (const langs of attempts) {
+          try {
+            const res = await env.AI.run('@cf/meta/m2m100-1.2b', { text: clean, ...langs });
+            const out = String((res && res.translated_text) || '').trim();
+            if (out) return json({ text: out, engine: 'm2m100' }, 200, cors);
+            lastError = new Error('respuesta vacía');
+          } catch (e) {
+            lastError = e;
+            if (/limit|quota|429|neurons|exceeded/i.test(String((e && e.message) || e))) break;
+          }
+        }
+        return aiErrorResponse(lastError, cors);
+      }
 
       // ---- lista de lo que hay (solo nombres y fechas, sin contenido) ----
       if (url.pathname === '/v1/list') {
@@ -120,6 +201,7 @@ export default {
           const res = await kv.list({ prefix, cursor });
           for (const k of res.keys) {
             const short = k.name.slice(prefix.length);
+            if (short === 'meta') continue;
             if (short.startsWith('blob:')) blobs.push(short.slice(5));
             else items.push({ k: short, u: Number(k.metadata?.u ?? 0), d: k.metadata?.d ? 1 : 0 });
           }
