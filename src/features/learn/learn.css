@@ -382,7 +382,12 @@
   align-items: center;
   justify-content: center;
 }
+.mic-stage .mic-circle {
+  position: relative;
+  z-index: 1;
+}
 .mic-ring {
+  pointer-events: none;
   position: absolute;
   inset: 0;
   margin: auto;
@@ -404,6 +409,7 @@
   }
 }
 .meter {
+  pointer-events: none;
   display: flex;
   align-items: center;
   justify-content: center;

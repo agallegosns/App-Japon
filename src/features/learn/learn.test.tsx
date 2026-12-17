@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -174,5 +175,17 @@ describe('lección hablada', () => {
     await user.click(screen.getByRole('button', { name: 'Hablar' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('código antiguo');
     expect(state.started).toBe(0);
+  });
+
+  it('dos toques seguidos en «Hablar» abren una sola grabación', async () => {
+    const user = userEvent.setup();
+    show(`/traductor/aprender/${lesson.id}`);
+    await user.click(screen.getByRole('button', { name: 'Empezar' }));
+    const mic = screen.getByRole('button', { name: 'Hablar' });
+    fireEvent.click(mic);
+    fireEvent.click(mic);
+    fireEvent.click(mic);
+    expect(await screen.findByRole('button', { name: 'Terminar' })).toBeInTheDocument();
+    expect(state.started).toBe(1);
   });
 });

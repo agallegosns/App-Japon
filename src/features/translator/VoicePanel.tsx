@@ -38,6 +38,8 @@ export function VoicePanel() {
   const [who, setWho] = useState<Who>('me');
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const starting = useRef(false);
+  const [preparing, setPreparing] = useState(false);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [big, setBig] = useState<Turn | null>(null);
   const recorder = useRef<VoiceRecorder | null>(null);
@@ -56,29 +58,30 @@ export function VoicePanel() {
   );
 
   const begin = async (side: Who) => {
+    // Mientras se prepara el micrófono se ignoran más toques: si no, se abrirían dos grabaciones.
+    if (starting.current || recorder.current) return;
+    starting.current = true;
+    setPreparing(true);
     setError(null);
     unlockSpeech(); // tiene que ocurrir en el toque del usuario
     try {
       // Antes de grabar, se comprueba que el servidor está listo: así no hablas para nada.
       if (!(await ai.get())) throw new Error('La voz necesita «Compartir con tu pareja» activado.');
+      const rec = new VoiceRecorder();
+      await rec.start(() => void finish());
+      recorder.current = rec;
+      whoRef.current = side;
+      setWho(side);
+      setSeconds(0);
+      setStep('recording');
+      clearInterval(timer.current);
+      timer.current = setInterval(() => setSeconds((s) => Math.min(s + 1, MAX_RECORD_SECONDS)), 1000);
     } catch (e) {
       setError(e instanceof Error ? e.message : errorMessage(e));
-      return;
+    } finally {
+      starting.current = false;
+      setPreparing(false);
     }
-    const rec = new VoiceRecorder();
-    try {
-      await rec.start(() => void finish());
-    } catch (e) {
-      setError(e instanceof VoiceError ? e.message : errorMessage(e));
-      return;
-    }
-    recorder.current = rec;
-    whoRef.current = side;
-    setWho(side);
-    setSeconds(0);
-    setStep('recording');
-    clearInterval(timer.current);
-    timer.current = setInterval(() => setSeconds((s) => Math.min(s + 1, MAX_RECORD_SECONDS)), 1000);
   };
 
   const finish = async () => {
@@ -131,12 +134,12 @@ export function VoicePanel() {
 
       {step === 'idle' && (
         <div className="voice-pair">
-          <button type="button" className="voice-btn primary" disabled={!ai.shared} onClick={() => void begin('me')}>
+          <button type="button" className="voice-btn primary" disabled={!ai.shared || preparing} onClick={() => void begin('me')}>
             <Mic size={26} aria-hidden="true" />
             Hablo yo
             <small>español → japonés</small>
           </button>
-          <button type="button" className="voice-btn" disabled={!ai.shared} onClick={() => void begin('other')}>
+          <button type="button" className="voice-btn" disabled={!ai.shared || preparing} onClick={() => void begin('other')}>
             <Mic size={26} aria-hidden="true" />
             Habla la otra persona
             <small>japonés → español</small>
@@ -178,7 +181,12 @@ export function VoicePanel() {
         </Card>
       )}
 
-      {turns.length === 0 && step === 'idle' && ai.shared && <p className="muted small">Pulsa un botón, habla y termina. Lo que digas en español sale en japonés, escrito y en voz alta.</p>}
+      {preparing && (
+        <p className="muted small" role="status" aria-live="polite">
+          Preparando el micrófono…
+        </p>
+      )}
+      {turns.length === 0 && step === 'idle' && !preparing && ai.shared && <p className="muted small">Pulsa un botón, habla y termina. Lo que digas en español sale en japonés, escrito y en voz alta.</p>}
 
       {turns.map((t) => (
         <Card key={t.id} className={`turn ${t.who === 'me' ? 'tr-bubble-me' : 'tr-bubble-other'}`}>

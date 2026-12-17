@@ -68,6 +68,8 @@ function Session({ lessonId }: { lessonId: string }) {
   const saved = useRef(false);
   const timer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const speechId = useRef(0);
+  const starting = useRef(false);
+  const [preparing, setPreparing] = useState(false);
   const lastWav = useRef<Uint8Array<ArrayBuffer> | null>(null);
 
   const step = steps[index];
@@ -143,28 +145,33 @@ function Session({ lessonId }: { lessonId: string }) {
   };
 
   const begin = async () => {
+    // Mientras se prepara el micrófono (casi un segundo) se ignoran más toques: si no, se abrirían dos grabaciones.
+    if (starting.current || recorder.current) return;
+    starting.current = true;
+    setPreparing(true);
     setError(null);
     unlockSpeech();
     hush();
     try {
       // Se comprueba que el servidor está listo antes de grabar, para no hablar en vano.
       if (!(await ai.get())) throw new Error('Las lecciones necesitan «Compartir con tu pareja» activado.');
+      const rec = new VoiceRecorder();
+      try {
+        await rec.start(() => void stop());
+      } catch (e) {
+        throw e instanceof VoiceError ? e : new Error(errorMessage(e));
+      }
+      recorder.current = rec;
+      setSeconds(0);
+      clearInterval(timer.current);
+      timer.current = setInterval(() => setSeconds((n) => Math.min(n + 1, MAX_RECORD_SECONDS)), 1000);
+      setPhase('recording');
     } catch (e) {
       setError(e instanceof Error ? e.message : errorMessage(e));
-      return;
+    } finally {
+      starting.current = false;
+      setPreparing(false);
     }
-    const rec = new VoiceRecorder();
-    try {
-      await rec.start(() => void stop());
-    } catch (e) {
-      setError(e instanceof VoiceError ? e.message : errorMessage(e));
-      return;
-    }
-    recorder.current = rec;
-    setSeconds(0);
-    clearInterval(timer.current);
-    timer.current = setInterval(() => setSeconds((n) => Math.min(n + 1, MAX_RECORD_SECONDS)), 1000);
-    setPhase('recording');
   };
 
   const stop = async () => {
@@ -353,10 +360,12 @@ function Session({ lessonId }: { lessonId: string }) {
 
       {phase === 'ready' && (
         <div className="mic-zone">
-          <button type="button" className="mic-circle" aria-label={tries === 0 ? 'Hablar' : 'Intentarlo otra vez'} onClick={() => void begin()}>
+          <button type="button" className="mic-circle" aria-label={tries === 0 ? 'Hablar' : 'Intentarlo otra vez'} disabled={preparing} onClick={() => void begin()}>
             <Mic size={34} aria-hidden="true" />
           </button>
-          <span className="muted small">Pulsa, espera «Te escucho» y habla</span>
+          <span className="muted small" role="status" aria-live="polite">
+            {preparing ? 'Preparando el micrófono…' : 'Pulsa, espera «Te escucho» y habla'}
+          </span>
           <button type="button" className="text-link" onClick={() => finishStep(false, MAX_TRIES)}>
             Saltar (no puedo hablar ahora)
           </button>
@@ -401,10 +410,10 @@ function Session({ lessonId }: { lessonId: string }) {
             </Button>
           ) : (
             <div className="mic-zone">
-              <button type="button" className="mic-circle" aria-label="Intentarlo otra vez" onClick={() => void begin()}>
+              <button type="button" className="mic-circle" aria-label="Intentarlo otra vez" disabled={preparing} onClick={() => void begin()}>
                 <Mic size={34} aria-hidden="true" />
               </button>
-              <span className="muted small">Pulsa para intentarlo otra vez</span>
+              <span className="muted small">{preparing ? 'Preparando el micrófono…' : 'Pulsa para intentarlo otra vez'}</span>
               {canSpeak() && (
                 <Button small icon={<Volume2 size={16} />} onClick={() => say(item.ja)}>
                   Escuchar de nuevo
