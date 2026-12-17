@@ -9,15 +9,25 @@ import { buildSteps } from '../../learn/session';
 const state = vi.hoisted(() => ({
   shared: true,
   heard: vi.fn(),
+  serverError: null as string | null,
+  started: 0,
   spoken: [] as { text: string; rate: number }[],
 }));
 
 vi.mock('../../voice/useAi', () => ({
-  useAi: () => ({ shared: state.shared, get: async () => (state.shared ? { transcribe: state.heard, translate: vi.fn() } : null) }),
+  useAi: () => ({
+    shared: state.shared,
+    get: async () => {
+      if (state.serverError) throw new Error(state.serverError);
+      return state.shared ? { transcribe: state.heard, translate: vi.fn() } : null;
+    },
+  }),
 }));
 vi.mock('../../voice/recorder', () => {
   class VoiceRecorder {
-    async start() {}
+    async start() {
+      state.started++;
+    }
     async stop() {
       return { wav: new Uint8Array(new ArrayBuffer(2000)), seconds: 2 };
     }
@@ -56,6 +66,8 @@ beforeEach(() => {
   localStorage.clear();
   state.shared = true;
   state.spoken = [];
+  state.serverError = null;
+  state.started = 0;
   state.heard = vi.fn();
 });
 
@@ -148,9 +160,19 @@ describe('lección hablada', () => {
   it('sin código de pareja no deja hacer la lección y una lección inexistente da error', () => {
     state.shared = false;
     const first = show(`/traductor/aprender/${lesson.id}`);
-    expect(screen.getByText(/solo se activa con el código de pareja/)).toBeInTheDocument();
+    expect(screen.getByText(/solo se activan con el código de pareja/)).toBeInTheDocument();
     first.unmount();
     show('/traductor/aprender/no-existe');
     expect(screen.getByRole('alert')).toHaveTextContent('Esa lección no existe');
+  });
+
+  it('si el servidor está desactualizado avisa antes de grabar nada', async () => {
+    state.serverError = 'Tu servidor de Cloudflare todavía tiene el código antiguo.';
+    const user = userEvent.setup();
+    show(`/traductor/aprender/${lesson.id}`);
+    await user.click(screen.getByRole('button', { name: 'Empezar' }));
+    await user.click(screen.getByRole('button', { name: 'Hablar' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('código antiguo');
+    expect(state.started).toBe(0);
   });
 });

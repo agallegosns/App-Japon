@@ -72,9 +72,10 @@ export class SyncApi {
     return (await res.json()) as T;
   }
 
-  async ping(): Promise<{ ok: boolean; kv: boolean; version: number }> {
+  /** `ai` falta en servidores de la versión 1 (anteriores a la voz). */
+  async ping(): Promise<{ ok: boolean; kv: boolean; version: number; ai?: boolean }> {
     const res = await this.request('/v1/ping', { method: 'GET' }, 10_000);
-    return (await res.json()) as { ok: boolean; kv: boolean; version: number };
+    return (await res.json()) as { ok: boolean; kv: boolean; version: number; ai?: boolean };
   }
 
   list(room: string): Promise<RemoteList> {

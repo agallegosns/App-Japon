@@ -103,7 +103,7 @@ export default {
 
     const hasKv = !!env.DATA && typeof env.DATA.get === 'function';
     if (url.pathname === '/v1/ping' && request.method === 'GET') {
-      return json({ ok: true, version: VERSION, kv: hasKv }, 200, cors);
+      return json({ ok: true, version: VERSION, kv: hasKv, ai: !!env.AI && typeof env.AI.run === 'function' }, 200, cors);
     }
     if (!hasKv) return json({ error: 'Falta enlazar el almacén KV con el nombre DATA en el Worker.' }, 500, cors);
     const kv = env.DATA;

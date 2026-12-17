@@ -1,4 +1,4 @@
-import { Eye, Mic, RotateCcw, SkipForward, Square, Turtle, Volume2 } from 'lucide-react';
+import { Eye, Mic, RotateCcw, Square, Turtle, Volume2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ALL_LESSONS, acceptedForms, findLesson } from '../../learn/content';
@@ -58,8 +58,10 @@ function Session({ lessonId }: { lessonId: string }) {
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [hint, setHint] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [seconds, setSeconds] = useState(0);
   const recorder = useRef<VoiceRecorder | null>(null);
   const saved = useRef(false);
+  const timer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
 
   const step = steps[index];
   const finished = index >= steps.length;
@@ -67,6 +69,7 @@ function Session({ lessonId }: { lessonId: string }) {
 
   useEffect(
     () => () => {
+      clearInterval(timer.current);
       recorder.current?.cancel();
       stopSpeaking();
     },
@@ -112,6 +115,13 @@ function Session({ lessonId }: { lessonId: string }) {
     setError(null);
     unlockSpeech();
     stopSpeaking();
+    try {
+      // Se comprueba que el servidor está listo antes de grabar, para no hablar en vano.
+      if (!(await ai.get())) throw new Error('Las lecciones necesitan «Compartir con tu pareja» activado.');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : errorMessage(e));
+      return;
+    }
     const rec = new VoiceRecorder();
     try {
       await rec.start(() => void stop());
@@ -120,6 +130,9 @@ function Session({ lessonId }: { lessonId: string }) {
       return;
     }
     recorder.current = rec;
+    setSeconds(0);
+    clearInterval(timer.current);
+    timer.current = setInterval(() => setSeconds((n) => Math.min(n + 1, MAX_RECORD_SECONDS)), 1000);
     setPhase('recording');
   };
 
@@ -127,6 +140,7 @@ function Session({ lessonId }: { lessonId: string }) {
     const rec = recorder.current;
     if (!rec || !step) return;
     recorder.current = null;
+    clearInterval(timer.current);
     setPhase('working');
     try {
       const recording = await rec.stop();
@@ -146,8 +160,7 @@ function Session({ lessonId }: { lessonId: string }) {
   if (!ai.shared) {
     return (
       <Notice tone="warning">
-        Las lecciones usan la IA de tu servidor, que solo se activa con el código de pareja. Abre <Link to="/ajustes">Ajustes → Compartir con tu pareja</Link> y
-        vuelve aquí.
+        Las lecciones solo se activan con el código de pareja. Abre <Link to="/ajustes">Ajustes → Compartir con tu pareja</Link> y vuelve aquí.
       </Notice>
     );
   }
@@ -159,10 +172,12 @@ function Session({ lessonId }: { lessonId: string }) {
     return (
       <Card>
         <div className="stack">
-          <p>{lesson.goal}</p>
+          <p>
+            <strong>{lesson.goal}</strong>
+          </p>
           <p className="muted small">
-            {lesson.items.length} frases. Primero escuchas y repites cada una; después las dices tú desde el español. Habla despacio y cerca del micrófono: la
-            primera vez el iPhone te pedirá permiso.
+            {lesson.items.length} frases: primero las repites tras oírlas y luego las dices tú. Habla cerca del micrófono; la primera vez el iPhone pedirá
+            permiso.
           </p>
           <Button variant="primary" block icon={<Volume2 size={22} />} onClick={start}>
             Empezar
@@ -218,17 +233,11 @@ function Session({ lessonId }: { lessonId: string }) {
   const item = step.item;
   const passed = feedback?.verdict === 'ok';
   const exhausted = feedback !== null && !passed && tries >= MAX_TRIES;
+  const reveal = step.kind === 'repeat' || hint || exhausted || passed;
 
   return (
-    <div className="stack-lg">
-      <div
-        className="learn-bar"
-        role="progressbar"
-        aria-label="Progreso de la lección"
-        aria-valuemin={0}
-        aria-valuemax={steps.length}
-        aria-valuenow={index}
-      >
+    <div className="stack">
+      <div className="learn-bar" role="progressbar" aria-label="Progreso de la lección" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={index}>
         <span style={{ width: `${(index / steps.length) * 100}%` }} />
       </div>
 
@@ -237,41 +246,39 @@ function Session({ lessonId }: { lessonId: string }) {
           <p className="muted small">
             {step.kind === 'repeat' ? 'Escucha y repite' : 'Dilo en japonés'} · {index + 1} de {steps.length}
           </p>
-          {step.kind === 'repeat' ? (
-            <>
+          {step.kind === 'say' && <p className="tr-big">{item.es}</p>}
+          {reveal ? (
+            <div>
               <p className="learn-ja" lang="ja">
                 {item.ja}
               </p>
               <p>{toRomaji(item.kana)}</p>
-              <p className="muted">{item.es}</p>
-            </>
+              {step.kind === 'repeat' && <p className="muted">{item.es}</p>}
+            </div>
           ) : (
-            <>
-              <p className="tr-big">{item.es}</p>
-              {hint || exhausted || passed ? (
-                <>
-                  <p className="learn-ja" lang="ja">
-                    {item.ja}
-                  </p>
-                  <p>{toRomaji(item.kana)}</p>
-                </>
-              ) : (
-                <Button small icon={<Eye size={16} />} onClick={() => setHint(true)}>
-                  Ver pista
-                </Button>
-              )}
-            </>
+            <Button small icon={<Eye size={16} />} onClick={() => setHint(true)}>
+              Ver pista
+            </Button>
           )}
-          {canSpeak() && (
-            <div style={{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-              {(step.kind === 'repeat' || hint || exhausted || passed) && (
+          {canSpeak() && reveal && (
+            <div className="icon-row">
+              <Button small icon={<Volume2 size={16} />} onClick={() => say(item.ja)}>
+                Escuchar
+              </Button>
+              <Button small icon={<Turtle size={16} />} onClick={() => say(item.ja, 0.6)}>
+                Más lento
+              </Button>
+            </div>
+          )}
+          {phase === 'feedback' && feedback && (
+            <div className={`fb ${passed ? 'fb-ok' : feedback.verdict === 'close' ? 'fb-close' : 'fb-miss'}`} role="status">
+              {passed ? (
+                <>¡Muy bien! Te he entendido: «{feedback.heard}» · +{xpFor({ passed: true, tries })} puntos</>
+              ) : exhausted ? (
+                <>Sin puntos esta vez. Entendí «{feedback.heard || '…'}». Escucha la frase correcta y sigue.</>
+              ) : (
                 <>
-                  <Button small icon={<Volume2 size={16} />} onClick={() => say(item.ja)}>
-                    Escuchar
-                  </Button>
-                  <Button small icon={<Turtle size={16} />} onClick={() => say(item.ja, 0.6)}>
-                    Más lento
-                  </Button>
+                  {feedback.verdict === 'close' ? 'Casi.' : 'No te he entendido bien.'} Entendí «{feedback.heard || '…'}». Inténtalo otra vez ({tries} de {MAX_TRIES}).
                 </>
               )}
             </div>
@@ -286,68 +293,52 @@ function Session({ lessonId }: { lessonId: string }) {
       )}
 
       {phase === 'ready' && (
-        <div className="stack">
-          <Button variant="primary" block className="tr-mic" icon={<Mic size={24} />} onClick={() => void begin()}>
-            {tries === 0 ? 'Hablar' : 'Intentarlo otra vez'}
-          </Button>
-          <Button variant="ghost" block icon={<SkipForward size={18} />} onClick={() => finishStep(false, MAX_TRIES)}>
+        <div className="mic-zone">
+          <button type="button" className="mic-circle" aria-label={tries === 0 ? 'Hablar' : 'Intentarlo otra vez'} onClick={() => void begin()}>
+            <Mic size={34} aria-hidden="true" />
+          </button>
+          <span className="muted small">Pulsa y habla</span>
+          <button type="button" className="text-link" onClick={() => finishStep(false, MAX_TRIES)}>
             Saltar (no puedo hablar ahora)
-          </Button>
+          </button>
         </div>
       )}
 
       {phase === 'recording' && (
-        <Card>
-          <div className="stack">
-            <p role="status" aria-live="polite" style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)' }}>
-              <span className="tr-rec-dot" aria-hidden="true" />
-              Te escucho… (máximo {MAX_RECORD_SECONDS} s)
-            </p>
-            <Button variant="primary" block className="tr-mic" icon={<Square size={22} />} onClick={() => void stop()}>
-              Terminar
-            </Button>
-          </div>
-        </Card>
+        <div className="mic-zone">
+          <button type="button" className="mic-circle rec" aria-label="Terminar" onClick={() => void stop()}>
+            <Square size={30} aria-hidden="true" />
+          </button>
+          <span role="status" aria-live="polite" className="muted small">
+            Te escucho… {seconds} s · pulsa al terminar
+          </span>
+        </div>
       )}
 
       {phase === 'working' && (
-        <Card>
-          <p role="status" aria-live="polite">
-            Comprobando tu pronunciación…
-          </p>
-        </Card>
+        <p role="status" aria-live="polite" className="muted" style={{ textAlign: 'center' }}>
+          Comprobando tu pronunciación…
+        </p>
       )}
 
       {phase === 'feedback' && feedback && (
         <div className="stack">
-          {passed ? (
-            <Notice tone="success" role="status">
-              ¡Muy bien! Te he entendido: «{feedback.heard}» · +{xpFor({ passed: true, tries })} puntos
-            </Notice>
-          ) : exhausted ? (
-            <Notice tone="warning" role="status">
-              Sin puntos esta vez. Entendí «{feedback.heard || '…'}». Escucha la frase correcta y sigue.
-            </Notice>
-          ) : (
-            <Notice tone="info" role="status">
-              {feedback.verdict === 'close' ? 'Casi.' : 'No te he entendido bien.'} Entendí «{feedback.heard || '…'}». Inténtalo otra vez ({tries} de {MAX_TRIES}).
-            </Notice>
-          )}
           {passed || exhausted ? (
             <Button variant="primary" block onClick={() => finishStep(passed, tries)}>
               Siguiente
             </Button>
           ) : (
-            <>
-              <Button variant="primary" block className="tr-mic" icon={<Mic size={24} />} onClick={() => void begin()}>
-                Intentarlo otra vez
-              </Button>
+            <div className="mic-zone">
+              <button type="button" className="mic-circle" aria-label="Intentarlo otra vez" onClick={() => void begin()}>
+                <Mic size={34} aria-hidden="true" />
+              </button>
+              <span className="muted small">Pulsa para intentarlo otra vez</span>
               {canSpeak() && (
-                <Button block icon={<Volume2 size={18} />} onClick={() => say(item.ja)}>
+                <Button small icon={<Volume2 size={16} />} onClick={() => say(item.ja)}>
                   Escuchar de nuevo
                 </Button>
               )}
-            </>
+            </div>
           )}
         </div>
       )}

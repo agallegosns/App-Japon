@@ -26,9 +26,11 @@ const item = (k: string, u: number, d: 0 | 1 = 0, v = '{"iv":"x","ct":"y"}') => 
 describe('servidor de sincronización', () => {
   it('responde al ping y avisa si falta el almacén', async () => {
     const ok = await worker.fetch(new Request(BASE + '/v1/ping'), env().env);
-    expect(await ok.json()).toEqual({ ok: true, version: 2, kv: true });
+    expect(await ok.json()).toEqual({ ok: true, version: 2, kv: true, ai: false });
     const sin = await worker.fetch(new Request(BASE + '/v1/ping'), {});
-    expect(await sin.json()).toEqual({ ok: true, version: 2, kv: false });
+    expect(await sin.json()).toEqual({ ok: true, version: 2, kv: false, ai: false });
+    const conIa = await worker.fetch(new Request(BASE + '/v1/ping'), { DATA: env().env.DATA, AI: { run: async () => ({}) } });
+    expect(await conIa.json()).toEqual({ ok: true, version: 2, kv: true, ai: true });
     const r = await post({}, '/v1/list', { room: ROOM_A });
     expect(r.status).toBe(500);
     expect(r.body.error).toMatch(/DATA/);

@@ -31,6 +31,7 @@ let running: Promise<SyncResult | null> | null = null;
 let pending = false;
 let credsCache: { code: string; creds: Credentials } | null = null;
 let registeredRoom: string | null = null;
+let aiReady = false;
 
 function loadConfig(): SyncConfig | null {
   try {
@@ -86,6 +87,7 @@ export function resetSyncForTests(testApi?: SyncApi): void {
   api = testApi ?? new SyncApi(SYNC_URL);
   credsCache = null;
   registeredRoom = null;
+  aiReady = false;
   running = null;
   pending = false;
   persist(null);
@@ -185,6 +187,17 @@ export async function joinSharing(db: NihonDB, code: string, replaceLocal: boole
   return runSync(db, replaceLocal ? 'replaceLocal' : 'normal');
 }
 
+/** Comprueba que el Worker tiene el código nuevo y la IA activada, para avisar con claridad antes de grabar nada. */
+async function checkAiServer(): Promise<void> {
+  if (aiReady) return;
+  const info = await api.ping();
+  if (info.version < 2)
+    throw new Error('Tu servidor de Cloudflare todavía tiene el código antiguo. Pega el código nuevo (archivo worker-v2.js) en el Worker y pulsa Deploy.');
+  if (!info.ai)
+    throw new Error('Falta activar la IA en Cloudflare: en tu Worker, Settings → Bindings → Add → Workers AI, con el nombre AI.');
+  aiReady = true;
+}
+
 export interface AiClient {
   translate(text: string, from: 'es' | 'ja', to: 'es' | 'ja'): Promise<string>;
   transcribe(wav: Uint8Array<ArrayBuffer>, lang: 'es' | 'ja'): Promise<string>;
@@ -194,6 +207,7 @@ export interface AiClient {
 export async function getAiClient(): Promise<AiClient | null> {
   const config = state.config;
   if (!config) return null;
+  await checkAiServer();
   const { room } = await credentials(config.code);
   await registerRoom(room);
   return {
