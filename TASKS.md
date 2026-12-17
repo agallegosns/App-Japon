@@ -178,3 +178,4 @@ iPhone · **[pendiente]** sin hacer · **[bloqueado]** depende de algo externo.
 
 - [pendiente] Mapa con conexión (marcadores de actividades y alojamientos, ubicación GPS).
 - [hecho] v0.11.1: traductor por voz y curso más compactos y amables (botón de micro redondo, niveles plegables, resultado en una línea, «En grande» para enseñar el texto). La app comprueba el servidor antes de grabar y avisa si el Worker tiene el código antiguo o falta el enlace «AI». `/v1/ping` informa de `ai`.
+- [hecho] v0.12.0: página del traductor rediseñada: selector grande Voz / Texto / Cámara (empieza en Voz) y tarjeta destacada «Aprende japonés» con racha y siguiente lección.

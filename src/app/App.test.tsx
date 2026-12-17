@@ -69,9 +69,13 @@ describe('pantallas que necesitan conexión', () => {
     });
   }
 
-  it('el traductor con conexión ofrece abrir la cámara', async () => {
+  it('el traductor con conexión empieza por la voz, muestra el curso y permite abrir la cámara', async () => {
     window.location.hash = '#/traductor';
     render(<App />);
+    expect(await screen.findByRole('button', { name: /Voz/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('link', { name: /Aprende japonés/ })).toBeInTheDocument();
+    for (const name of ['Voz', 'Texto', 'Cámara']) expect(screen.getByRole('button', { name: new RegExp(name) })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Cámara/ }));
     expect(await screen.findByRole('button', { name: 'Abrir cámara' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Hacer una foto' })).toBeInTheDocument();
   });
