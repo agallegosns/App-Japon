@@ -42,7 +42,7 @@ comprobar en el iPhone, dale los pasos exactos (qué pulsar y qué debería ver)
 - **Sin conexión solo funciona lo escrito a mano:** reservas, documentos adjuntos, itinerario y avisos.
   **Traductor y Mapa necesitan Internet** y, sin conexión, muestran «Sin conexión en este momento»
   (`src/ui/OnlineGate.tsx`). No se descargan modelos ni mapas para uso sin conexión.
-- **Traductor = solo cámara** (estilo Google Lens): foto → OCR local con Tesseract (`jpn`/`jpn_vert`) →
+- **Traductor** (v0.10.0): pestañas Cámara | Voz | Texto; la voz y la IA usan el Worker (solo con código de pareja, ver ARCHITECTURE.md). Cámara: foto → OCR local con Tesseract (`jpn`/`jpn_vert`) →
   traducción en línea con MyMemory (`src/features/translator/translate.ts`, único archivo a tocar si se cambia
   de proveedor). La foto no sale del móvil; solo el texto reconocido.
 - **Vuelos con escalas:** `Booking.legs` (tramos con aeropuerto, hora local y zona). El vuelo toma su salida y

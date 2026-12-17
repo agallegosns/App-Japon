@@ -46,8 +46,11 @@ existen en cada iPhone y en las copias de seguridad que hagas.
   (un Worker gratuito de Cloudflare propio) solo guarda datos ilegibles. Se sincroniza solo al abrir la app, al recuperar la conexión y
   poco después de cada cambio. Sin conexión, cada móvil sigue funcionando y se pone al día al volver.
 - **Menú superior:** el botón **¥ ⇄ €** está en todas las pantallas y abre el conversor sin salir de donde estás.
-- **Traductor:** cámara japonés → español. Necesita Internet (la foto no sale del móvil; solo el texto reconocido
-  se envía a MyMemory, límite gratuito ≈ 5 000 caracteres/día).
+- **Traductor** (necesita Internet), con tres pestañas: **Cámara** (japonés → español; la foto no sale del móvil, solo el texto reconocido),
+  **Voz** (conversación: hablas en español y sale en japonés escrito grande y en voz alta; la otra persona habla en japonés y lo lees en español)
+  y **Texto** (escribir o dictar con el micrófono del teclado, en los dos sentidos). La voz y la traducción con IA usan tu Worker de Cloudflare
+  (Workers AI, gratis hasta un límite diario) y solo funcionan con el código de «Compartir con tu pareja»; sin él, la pestaña Texto traduce con
+  MyMemory (≈ 5 000 caracteres/día). El audio no se guarda.
 - **Mapa:** en desarrollo; necesitará Internet.
 - **Avisos:** Ajustes → «Avisos en el iPhone» pasa el itinerario y las reservas al Calendario del iPhone con avisos
   (30 min antes de cada actividad, 1 h antes de check-in/out y reservas, 3 h antes de cada vuelo). Funciona sin
@@ -75,6 +78,7 @@ app nunca se recarga sola y las actualizaciones no tocan tus datos.
 | 3. Reservas, itinerario y almacenamiento | Hecha. Pendiente de verificar en dispositivo. |
 | v0.4.0: escalas, aeropuertos, alojamiento por día, sin códigos | Hecha. Probada en CI; pendiente de verificar en dispositivo. |
 | Traductor con cámara | Hecho. La cámara, el OCR y la traducción en línea están pendientes de verificar en iPhone. |
+| Traductor por voz y texto (v0.10.0) | Hecho y probado con micrófono simulado en Chromium; la IA real (Whisper, m2m100) y el iPhone están pendientes de verificar. |
 | Mapa | Pendiente (con conexión). |
 
 Detalle en [TASKS.md](TASKS.md) y decisiones técnicas en [ARCHITECTURE.md](ARCHITECTURE.md).

@@ -201,5 +201,13 @@ seguridad en versiones anteriores. `npm audit` informa de `sharp`/`onnxruntime-n
   casi simultáneos al mismo elemento pueden tardar una sincronización en converger.
 - **Datos:** esquema v5 (`Day.updatedAt`, tabla `tombstones`). Un hook de Dexie actualiza `updatedAt` en cualquier modificación; los
   datos recibidos se escriben en una transacción marcada (`noTouchTx`) para conservar la fecha original.
+- **Voz e IA (v0.10.0):** el Safari de iPhone NO ofrece `SpeechRecognition` en apps de la pantalla de inicio, así que se graba con
+  `MediaRecorder` (iOS: audio/mp4), se convierte en el móvil a WAV mono 16 kHz (`src/voice/`) y el Worker lo transcribe con
+  `@cf/openai/whisper-large-v3-turbo` (Workers AI, plan gratuito: 10 000 «neuronas»/día, sin tarjeta; al agotarse devuelve 429 y no cobra).
+  La traducción usa `@cf/meta/m2m100-1.2b` y cae a MyMemory si falla. Para que cualquiera no pueda gastar la cuota, las rutas de IA exigen que
+  la sala esté registrada (`/v1/join`, que guarda la marca `<sala>:meta`): solo quien tiene el código de pareja puede usarlas. El Worker
+  no guarda audio ni texto. Hablar usa las voces del propio iPhone (`speechSynthesis`), sin servidor.
+  **Sin verificar con la IA real:** no se podía llamar a Workers AI desde el entorno de desarrollo; los tests usan una IA simulada. El
+  formato de idiomas de m2m100 no está claro en la documentación (nombres «japanese» o códigos «ja»): el Worker prueba ambos.
 - **Pruebas:** el motor se prueba con el código REAL del Worker y un KV simulado (15 escenarios) y el Worker, además, en el motor
   workerd de Cloudflare en local. No se ha probado todavía contra el Worker desplegado ni con los dos iPhones.

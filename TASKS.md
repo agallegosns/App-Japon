@@ -162,6 +162,15 @@ iPhone · **[pendiente]** sin hacer · **[bloqueado]** depende de algo externo.
 - [hecho] Barra de estado compacta (conexión, datos protegidos, pareja) en lugar de una tarjeta alta; avisos y tarjeta del viaje más cortos.
 - [dispositivo] Ver en el iPhone si la semana y los atajos quedan bien repartidos y cómodos de pulsar.
 
+## v0.10.0 — Traductor por voz y texto
+
+- [hecho] Traductor con pestañas Cámara | Voz | Texto (`src/features/translator/`).
+- [hecho] Worker v2: `/v1/join` (registra la sala), `/v1/ai/translate` (m2m100) y `/v1/ai/stt` (Whisper large-v3-turbo); solo para salas registradas.
+- [hecho] Grabación de voz (`src/voice/recorder.ts`): MediaRecorder → mono 16 kHz → WAV; probada en Chromium con micrófono simulado.
+- [hecho] Voz del iPhone para hablar (`src/voice/tts.ts`, speechSynthesis ja-JP / es-ES).
+- [dispositivo] Probar en los iPhones con el Worker real: permiso de micrófono, calidad de Whisper y m2m100 en japonés, voz japonesa instalada.
+- [pendiente] Curso de japonés hablado por niveles (siguiente).
+
 ## Siguientes fases (no empezar sin petición)
 
 - [pendiente] Mapa con conexión (marcadores de actividades y alojamientos, ubicación GPS).
