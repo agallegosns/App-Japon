@@ -178,8 +178,8 @@ describe('IA del servidor (voz y traducción)', () => {
     return { kv, calls, env: { DATA: kv, AI } as Record<string, unknown> };
   }
   const wav = (n = 5000): Uint8Array<ArrayBuffer> => new Uint8Array(new ArrayBuffer(n)).fill(3);
-  const stt = (e: Record<string, unknown>, room: string, lang: string, bytes: Uint8Array<ArrayBuffer> = wav()) =>
-    worker.fetch(new Request(`${BASE}/v1/ai/stt?room=${room}&lang=${lang}`, { method: 'POST', body: bytes, headers: { Origin: ORIGIN, 'Content-Type': 'audio/wav' } }), e);
+  const stt = (e: Record<string, unknown>, room: string, lang: string, bytes: Uint8Array<ArrayBuffer> = wav(), extra = '') =>
+    worker.fetch(new Request(`${BASE}/v1/ai/stt?room=${room}&lang=${lang}${extra}`, { method: 'POST', body: bytes, headers: { Origin: ORIGIN, 'Content-Type': 'audio/wav' } }), e);
 
   it('registra la sala y la lista no la enseña como dato', async () => {
     const { env: e, kv } = aiEnv();
@@ -262,6 +262,31 @@ describe('IA del servidor (voz y traducción)', () => {
     expect(input.language).toBe('ja');
     expect(input.task).toBe('transcribe');
     expect(Array.from(atob(input.audio.slice(0, 4)), (c) => c.charCodeAt(0))).toEqual([1, 2, 3]);
+  });
+
+  it('pasa a Whisper la pista de vocabulario y, si el modelo la rechaza, repite sin ella', async () => {
+    const ok = aiEnv();
+    await post(ok.env, '/v1/join', { room: ROOM_A });
+    await stt(ok.env, ROOM_A, 'ja', wav(), `&prompt=${encodeURIComponent('こんにちは。ありがとう。')}`);
+    expect((ok.calls[0]?.input as { initial_prompt?: string }).initial_prompt).toBe('こんにちは。ありがとう。');
+    await stt(ok.env, ROOM_A, 'ja');
+    expect('initial_prompt' in (ok.calls[1]?.input as object)).toBe(false);
+
+    const picky = aiEnv((_m, input) => {
+      if ('initial_prompt' in input) throw new Error('unknown parameter');
+      return { text: 'ありがとう' };
+    });
+    await post(picky.env, '/v1/join', { room: ROOM_A });
+    const res = await stt(picky.env, ROOM_A, 'ja', wav(), '&prompt=x');
+    expect(await res.json()).toEqual({ text: 'ありがとう' });
+    expect(picky.calls).toHaveLength(2);
+
+    const quota = aiEnv(() => {
+      throw new Error('daily neurons limit exceeded');
+    });
+    await post(quota.env, '/v1/join', { room: ROOM_A });
+    expect((await stt(quota.env, ROOM_A, 'ja', wav(), '&prompt=x')).status).toBe(429);
+    expect(quota.calls).toHaveLength(1);
   });
 
   it('rechaza audios demasiado cortos o largos y parámetros inválidos', async () => {

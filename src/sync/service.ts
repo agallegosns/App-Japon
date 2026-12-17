@@ -200,7 +200,8 @@ async function checkAiServer(): Promise<void> {
 
 export interface AiClient {
   translate(text: string, from: 'es' | 'ja', to: 'es' | 'ja'): Promise<string>;
-  transcribe(wav: Uint8Array<ArrayBuffer>, lang: 'es' | 'ja'): Promise<string>;
+  /** `hint`: vocabulario esperado (opcional); ayuda a Whisper a escribir bien las palabras, sin forzar ninguna. */
+  transcribe(wav: Uint8Array<ArrayBuffer>, lang: 'es' | 'ja', hint?: string): Promise<string>;
 }
 
 /** Cliente de la IA del servidor, o null si todavía no se ha activado «Compartir con tu pareja» (no hay sala). */
@@ -212,7 +213,7 @@ export async function getAiClient(): Promise<AiClient | null> {
   await registerRoom(room);
   return {
     translate: (text, from, to) => api.aiTranslate(room, text, from, to),
-    transcribe: (wav, lang) => api.aiTranscribe(room, wav, lang),
+    transcribe: (wav, lang, hint) => api.aiTranscribe(room, wav, lang, hint),
   };
 }
 

@@ -1,3 +1,4 @@
+import { normalizePeak, padSilence } from './wav';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { encodeWav, mixToMono, peakLevel, resample } from './wav';
 import { pickVoice, speak, stopSpeaking } from './tts';
@@ -102,5 +103,25 @@ describe('voz del dispositivo', () => {
     fakeSynth('error');
     await expect(speak('a', 'es')).rejects.toThrow(/No se pudo reproducir/);
     stopSpeaking();
+  });
+});
+
+describe('mejora del audio antes de enviarlo', () => {
+  it('sube el volumen de lo bajito sin pasar de 12 veces y deja intacto lo que ya suena fuerte', () => {
+    const quiet = normalizePeak(new Float32Array([0.05, -0.1, 0.02]));
+    expect(Math.max(...Array.from(quiet).map(Math.abs))).toBeCloseTo(0.9, 5);
+    const veryQuiet = normalizePeak(new Float32Array([0.01, -0.02]));
+    expect(Math.abs(veryQuiet[1] ?? 0)).toBeCloseTo(0.24, 5);
+    const loud = new Float32Array([0.9, -0.5]);
+    expect(normalizePeak(loud)).toBe(loud);
+    expect(normalizePeak(new Float32Array(3)).length).toBe(3);
+  });
+
+  it('añade silencio por delante y por detrás', () => {
+    const out = padSilence(new Float32Array([1, 1]), 16000, 300);
+    expect(out.length).toBe(2 + 2 * 4800);
+    expect(out[4800]).toBe(1);
+    expect(out[0]).toBe(0);
+    expect(out[out.length - 1]).toBe(0);
   });
 });

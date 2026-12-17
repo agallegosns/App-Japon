@@ -6,6 +6,8 @@ import {
   CalendarDays,
   CalendarPlus,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   GripVertical,
   MapPin,
@@ -21,7 +23,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { capitalize, formatDateLong, formatDateShort, formatDayLong, formatDayMonth, nowInZone } from '../../models/datetime';
+import { capitalize, formatDateLong, formatDateShort, formatDayLong, nowInZone } from '../../models/datetime';
 import { bookingsOnDate, flightDates, flightsOnDate, transfersOnDate, transitDates } from '../../models/dayEvents';
 import type { Activity, Booking, Day } from '../../models/types';
 import { activityWarnings, detectOverlaps } from '../../models/warnings';
@@ -112,7 +114,7 @@ function Itinerary({ data }: { data: AppData }) {
       />
       {view === 'dia' ? (
         <>
-          <DayChips dates={dates} days={data.days} selected={selected} flights={flightDays} transit={transitDays} onSelect={(d) => setParam('fecha', d)} />
+          <DayChips dates={dates} days={data.days} selected={selected} today={today} flights={flightDays} transit={transitDays} onSelect={(d) => setParam('fecha', d)} />
           {selected && (
             <DayView
               date={selected}
@@ -125,6 +127,9 @@ function Itinerary({ data }: { data: AppData }) {
               overlaps={overlaps}
               bookings={bookings}
               allBookings={data.bookings}
+              prevDate={dates[dates.indexOf(selected) - 1] ?? null}
+              nextDate={dates[dates.indexOf(selected) + 1] ?? null}
+              onSelect={(d) => setParam('fecha', d)}
             />
           )}
         </>
@@ -159,33 +164,42 @@ function CalendarButton() {
   );
 }
 
-function DayChips({ dates, days, selected, flights, transit, onSelect }: { dates: string[]; days: Day[]; selected: string | null; flights: Set<string>; transit: Set<string>; onSelect: (d: string) => void }) {
+function weekday(date: string): string {
+  const [y, m, d] = date.split('-').map(Number);
+  const text = new Date(Date.UTC(y ?? 2000, (m ?? 1) - 1, d ?? 1, 12)).toLocaleDateString('es-ES', { weekday: 'short', timeZone: 'UTC' });
+  return text.replace('.', '');
+}
+
+function DayChips({ dates, days, selected, today, flights, transit, onSelect }: { dates: string[]; days: Day[]; selected: string | null; today: string | null; flights: Set<string>; transit: Set<string>; onSelect: (d: string) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     ref.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   }, [selected]);
   const byDate = new Map(days.map((d) => [d.date, d]));
   return (
-    <div className="chips" ref={ref} role="group" aria-label="Días del viaje">
+    <div className="chips day-strip" ref={ref} role="group" aria-label="Días del viaje">
       {dates.map((date) => {
         const day = byDate.get(date);
         const dayNumber = days.findIndex((d) => d.date === date) + 1;
+        const isFlight = flights.has(date);
+        const isTransit = transit.has(date) && !isFlight;
         return (
           <button
             key={date}
             type="button"
-            className={`day-chip${day ? '' : ' is-outside'}${flights.has(date) ? ' has-flight' : ''}${transit.has(date) && !flights.has(date) ? ' has-transit' : ''}`}
+            className={`day-chip${day ? '' : ' is-outside'}${isFlight ? ' has-flight' : ''}${isTransit ? ' has-transit' : ''}${date === today ? ' is-today' : ''}`}
             aria-pressed={date === selected}
             onClick={() => onSelect(date)}
-            aria-label={`${formatDateLong(date)}${day?.city ? `, ${day.city}` : ''}${flights.has(date) ? ', día de vuelo' : ''}${transit.has(date) ? ', día de traslado en tren' : ''}`}
+            aria-label={`${formatDateLong(date)}${day?.city ? `, ${day.city}` : ''}${isFlight ? ', día de vuelo' : ''}${transit.has(date) ? ', día de traslado en tren' : ''}`}
           >
-            {flights.has(date) && <Plane size={14} className="day-chip-plane" aria-hidden="true" />}
-            {transit.has(date) && !flights.has(date) && <TrainFront size={14} className="day-chip-plane" aria-hidden="true" />}
-            <span>{day ? `Día ${dayNumber}` : 'Fuera'}</span>
-            <strong>{formatDayMonth(date)}</strong>
-            <span className="break" style={{ maxWidth: 80, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {day?.city || ' '}
-            </span>
+            <span className="dc-week">{weekday(date)}</span>
+            <strong className="dc-num">{Number(date.slice(8, 10))}</strong>
+            <span className="dc-city">{day ? day.city || `Día ${dayNumber}` : 'Fuera'}</span>
+            {(isFlight || isTransit) && (
+              <span className="dc-icon" aria-hidden="true">
+                {isFlight ? <Plane size={12} /> : <TrainFront size={12} />}
+              </span>
+            )}
           </button>
         );
       })}
@@ -198,7 +212,7 @@ interface ListProps {
   bookings: Map<string, Booking>;
 }
 
-function DayView({ date, day, dayNumber, totalDays, cities, prevCity, activities, overlaps, bookings, allBookings }: ListProps & { date: string; day: Day | null; dayNumber: number | null; totalDays: number; cities: string[]; prevCity?: string; activities: Activity[]; allBookings: Booking[] }) {
+function DayView({ date, day, dayNumber, totalDays, cities, prevCity, activities, overlaps, bookings, allBookings, prevDate, nextDate, onSelect }: ListProps & { prevDate: string | null; nextDate: string | null; onSelect: (d: string) => void; date: string; day: Day | null; dayNumber: number | null; totalDays: number; cities: string[]; prevCity?: string; activities: Activity[]; allBookings: Booking[] }) {
   const toast = useToast();
   const sorted = [...activities].sort((a, b) => a.order - b.order);
   const flights = flightsOnDate(date, allBookings);
@@ -213,8 +227,18 @@ function DayView({ date, day, dayNumber, totalDays, cities, prevCity, activities
     }
   };
 
+  const doneCount = sorted.filter((a) => a.status === 'hecha').length;
+
   return (
     <section className="stack" aria-label={formatDateLong(date)}>
+      <div className="day-nav">
+        <button type="button" disabled={!prevDate} onClick={() => prevDate && onSelect(prevDate)}>
+          <ChevronLeft size={20} aria-hidden="true" /> Día anterior
+        </button>
+        <button type="button" disabled={!nextDate} onClick={() => nextDate && onSelect(nextDate)}>
+          Día siguiente <ChevronRight size={20} aria-hidden="true" />
+        </button>
+      </div>
       <DayHeader
         date={date}
         title={capitalize(formatDayLong(date))}
@@ -230,7 +254,10 @@ function DayView({ date, day, dayNumber, totalDays, cities, prevCity, activities
       <DayBookings bookings={dayBookings} />
 
       <div className="spread">
-        <h3 className="section-title">Actividades del día</h3>
+        <h3 className="section-title">
+          Actividades del día
+          {sorted.length > 0 && <span className="day-count"> · {doneCount} de {sorted.length} hechas</span>}
+        </h3>
         {sorted.length > 1 && !isChronological(sorted) && (
           <Button
             small
@@ -247,7 +274,7 @@ function DayView({ date, day, dayNumber, totalDays, cities, prevCity, activities
           Una actividad es algo que haréis ese día: una visita, una comida o un traslado. Añádela con su hora y su lugar.
         </EmptyState>
       ) : (
-        <div className="timeline-card">
+        <div className="ac-list">
         <ReorderList
           label={`Actividades del ${formatDateShort(date)}`}
           items={sorted}
@@ -288,7 +315,7 @@ function ChronoList({ activities, overlaps, bookings }: ListProps & { activities
       {[...groups.entries()].map(([date, list]) => (
         <section key={date} className="stack" aria-label={formatDateLong(date)}>
           <h2 className="section-title">{formatDateLong(date)}</h2>
-          <ul className="reorder-list timeline-card">
+          <ul className="reorder-list ac-list">
             {list.map((a) => (
               <li key={a.id} className="reorder-item">
                 <ActivityCard
@@ -342,14 +369,14 @@ function ActivityCard({ activity: a, overlapsWith, booking, index, total, handle
   };
 
   return (
-    <article className={`card activity-card status-${a.status}${done ? ' is-done' : ''}${a.status === 'omitida' ? ' is-skipped' : ''}`} aria-label={a.title}>
-      <div className="act-row">
+    <article className={`ac status-${a.status}${done ? ' is-done' : ''}${a.status === 'omitida' ? ' is-skipped' : ''}${overlapsWith.length > 0 ? ' has-clash' : ''}`} aria-label={a.title}>
+      <div className="ac-row">
         {reorderable && (
           <span className="drag-handle" {...handle} aria-hidden="true" title="Arrastrar para reordenar">
             <GripVertical size={18} />
           </span>
         )}
-        <div className="act-time" aria-label={a.allDay ? 'Todo el día' : a.startTime ? `Hora ${a.startTime}` : 'Sin hora'}>
+        <div className="ac-time" aria-label={a.allDay ? 'Todo el día' : a.startTime ? `Hora ${a.startTime}` : 'Sin hora'}>
           {a.allDay ? (
             <span className="allday-pill">Todo el día</span>
           ) : (
@@ -359,57 +386,56 @@ function ActivityCard({ activity: a, overlapsWith, booking, index, total, handle
             </>
           )}
         </div>
-        <span className="act-dot" aria-hidden="true" />
-        <div className="act-body">
-          <button type="button" className="act-main" onClick={() => setMenu(true)} aria-label={`Opciones de «${a.title}»`}>
-            <span className="activity-title break">{a.title}</span>
-            {(a.location || a.durationMin) && (
-              <span className="act-loc break">
-                {a.location && (
-                  <>
-                    <MapPin size={14} aria-hidden="true" /> {a.location}
-                  </>
-                )}
-                {a.durationMin ? `${a.location ? ' · ' : ''}${a.durationMin} min` : ''}
-              </span>
-            )}
+        <button type="button" className="ac-main" onClick={() => setMenu(true)} aria-label={`Opciones de «${a.title}»`}>
+          <span className="ac-title break">{a.title}</span>
+          {(a.location || a.durationMin) && (
+            <span className="ac-loc break">
+              {a.location && (
+                <>
+                  <MapPin size={14} aria-hidden="true" /> {a.location}
+                </>
+              )}
+              {a.durationMin ? `${a.location ? ' · ' : ''}${a.durationMin} min` : ''}
+            </span>
+          )}
+        </button>
+        <div className="ac-side">
+          {route && (
+            <a className="ac-go" href={route} target="_blank" rel="noopener noreferrer" aria-label={`Cómo llegar a «${a.title}»`}>
+              <Navigation size={18} aria-hidden="true" />
+            </a>
+          )}
+          <button
+            type="button"
+            className={`act-check${done ? ' is-done' : ''}`}
+            aria-pressed={done}
+            aria-label={done ? `Marcar «${a.title}» como pendiente` : `Marcar «${a.title}» como hecha`}
+            onClick={() => void setStatus(done ? 'pendiente' : 'hecha')}
+          >
+            <Check size={20} aria-hidden="true" />
           </button>
-          {(route || booking || overlapsWith.length > 0 || warnings.length > 0 || a.status === 'omitida') && (
-            <div className="row-wrap act-chips">
-              {route && (
-                <a className="chip-action" href={route} target="_blank" rel="noopener noreferrer">
-                  <Navigation size={14} aria-hidden="true" /> Cómo llegar
-                </a>
-              )}
-              {a.status === 'omitida' && <StatusTag tone="neutral">Omitida</StatusTag>}
-              {booking && (
-                <Link to={`/reservas/${booking.id}`} className="tag tag-info" style={{ textDecoration: 'none' }}>
-                  <Ticket size={12} aria-hidden="true" /> {booking.name}
-                </Link>
-              )}
-              {overlapsWith.length > 0 && (
-                <StatusTag tone="danger" icon={<AlertTriangle size={12} />}>
-                  Se solapa con {overlapsWith.map((t) => `«${t}»`).join(', ')}
-                </StatusTag>
-              )}
-              {warnings.map((w) => (
-                <StatusTag key={w} tone="warning">
-                  {w}
-                </StatusTag>
-              ))}
-            </div>
+        </div>
+      </div>
+      {(booking || overlapsWith.length > 0 || warnings.length > 0 || a.status === 'omitida') && (
+        <div className="ac-extra">
+          {a.status === 'omitida' && <StatusTag tone="neutral">Omitida</StatusTag>}
+          {booking && (
+            <Link to={`/reservas/${booking.id}`} className="tag tag-info" style={{ textDecoration: 'none' }}>
+              <Ticket size={12} aria-hidden="true" /> {booking.name}
+            </Link>
+          )}
+          {overlapsWith.length > 0 && (
+            <StatusTag tone="danger" icon={<AlertTriangle size={12} />}>
+              Se solapa con {overlapsWith.map((t) => `«${t}»`).join(', ')}
+            </StatusTag>
+          )}
+          {warnings.length > 0 && (
+            <span className="ac-missing">
+              <AlertTriangle size={12} aria-hidden="true" /> {warnings.join(' · ')}
+            </span>
           )}
         </div>
-        <button
-          type="button"
-          className={`act-check${done ? ' is-done' : ''}`}
-          aria-pressed={done}
-          aria-label={done ? `Marcar «${a.title}» como pendiente` : `Marcar «${a.title}» como hecha`}
-          onClick={() => void setStatus(done ? 'pendiente' : 'hecha')}
-        >
-          <Check size={20} aria-hidden="true" />
-        </button>
-      </div>
+      )}
 
       <BottomSheet open={menu} title={a.title} onClose={() => setMenu(false)}>
         <div className="stack">

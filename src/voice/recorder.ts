@@ -1,4 +1,4 @@
-import { encodeWav, mixToMono, peakLevel, resample, STT_SAMPLE_RATE } from './wav';
+import { encodeWav, mixToMono, normalizePeak, padSilence, peakLevel, resample, STT_SAMPLE_RATE } from './wav';
 
 /**
  * Grabación de voz con el micrófono (MediaRecorder) y conversión a WAV mono de 16 kHz, que es lo que entiende Whisper.
@@ -8,6 +8,14 @@ import { encodeWav, mixToMono, peakLevel, resample, STT_SAMPLE_RATE } from './wa
 export const MAX_RECORD_SECONDS = 45;
 const MIN_SECONDS = 0.4;
 const SILENCE_PEAK = 0.012;
+/** Por debajo de este pico (antes de subir el volumen) se avisa de que se oyó muy bajito. */
+export const QUIET_PEAK = 0.08;
+/** Safari tarda un instante en empezar a grabar de verdad y suele «comerse» el principio: se espera antes de dar la señal. */
+const WARMUP_MS = 400;
+/** Y al pulsar «terminar» se sigue grabando un momento, para no cortar la última sílaba. */
+const TAIL_MS = 450;
+const PAD_MS = 300;
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export type VoiceErrorKind = 'unsupported' | 'denied' | 'empty' | 'failed';
 
@@ -24,6 +32,9 @@ export class VoiceError extends Error {
 export interface Recording {
   wav: Uint8Array<ArrayBuffer>;
   seconds: number;
+  /** Volumen máximo de la grabación original (0 a 1), antes de subirlo. */
+  peak: number;
+  quiet: boolean;
 }
 
 export function canRecord(): boolean {
@@ -59,9 +70,11 @@ export class VoiceRecorder {
   private chunks: Blob[] = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stopped: Promise<Blob> | null = null;
+  private meterTimer: ReturnType<typeof setInterval> | undefined;
+  private meterCtx: AudioContext | null = null;
 
   /** `onAutoStop` se llama si se alcanza el máximo de duración (la grabación se detiene sola). */
-  async start(onAutoStop?: () => void): Promise<void> {
+  async start(onAutoStop?: () => void, onLevel?: (level: number) => void): Promise<void> {
     if (!canRecord()) throw new VoiceError('Este navegador no permite grabar voz dentro de la app.', 'unsupported');
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
@@ -82,6 +95,8 @@ export class VoiceRecorder {
       recorder.onstop = () => resolve(new Blob(this.chunks, { type: recorder.mimeType || mime || 'audio/mp4' }));
     });
     recorder.start();
+    if (onLevel) this.startMeter(onLevel);
+    await wait(WARMUP_MS);
     this.timer = setTimeout(() => {
       if (recorder.state === 'recording') {
         recorder.stop();
@@ -90,7 +105,33 @@ export class VoiceRecorder {
     }, MAX_RECORD_SECONDS * 1000);
   }
 
+  /** Medidor de volumen en vivo (solo para la pantalla: no afecta a lo que se graba). Si el navegador no lo permite, no pasa nada. */
+  private startMeter(onLevel: (level: number) => void): void {
+    try {
+      const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx || !this.stream) return;
+      const ctx = new Ctx();
+      this.meterCtx = ctx;
+      void ctx.resume().catch(() => undefined);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      ctx.createMediaStreamSource(this.stream).connect(analyser);
+      const data = new Uint8Array(analyser.fftSize);
+      this.meterTimer = setInterval(() => {
+        analyser.getByteTimeDomainData(data);
+        let sum = 0;
+        for (const v of data) sum += ((v - 128) / 128) ** 2;
+        onLevel(Math.min(1, Math.sqrt(sum / data.length) * 5));
+      }, 70);
+    } catch {
+      /* sin medidor */
+    }
+  }
+
   private release(): void {
+    clearInterval(this.meterTimer);
+    void this.meterCtx?.close().catch(() => undefined);
+    this.meterCtx = null;
     clearTimeout(this.timer);
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
@@ -101,7 +142,10 @@ export class VoiceRecorder {
     const recorder = this.recorder;
     const stopped = this.stopped;
     if (!recorder || !stopped) throw new VoiceError('No hay ninguna grabación en curso.', 'failed');
-    if (recorder.state === 'recording') recorder.stop();
+    if (recorder.state === 'recording') {
+      await wait(TAIL_MS);
+      if (recorder.state === 'recording') recorder.stop();
+    }
     const blob = await stopped;
     this.release();
     this.recorder = null;
@@ -109,8 +153,10 @@ export class VoiceRecorder {
     if (blob.size === 0) throw new VoiceError('No se oyó nada. Habla más cerca del micrófono.', 'empty');
     const samples = await decodeToMono16k(blob);
     const seconds = samples.length / STT_SAMPLE_RATE;
-    if (seconds < MIN_SECONDS || peakLevel(samples) < SILENCE_PEAK) throw new VoiceError('No se oyó nada. Habla más cerca del micrófono.', 'empty');
-    return { wav: encodeWav(samples, STT_SAMPLE_RATE), seconds };
+    const peak = peakLevel(samples);
+    if (seconds < MIN_SECONDS || peak < SILENCE_PEAK) throw new VoiceError('No se oyó nada. Habla más cerca del micrófono.', 'empty');
+    const clean = padSilence(normalizePeak(samples), STT_SAMPLE_RATE, PAD_MS);
+    return { wav: encodeWav(clean, STT_SAMPLE_RATE), seconds, peak, quiet: peak < QUIET_PEAK };
   }
 
   cancel(): void {

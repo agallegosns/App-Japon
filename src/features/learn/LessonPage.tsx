@@ -1,4 +1,4 @@
-import { Eye, Mic, RotateCcw, Square, Turtle, Volume2 } from 'lucide-react';
+import { Check, Ear, Eye, Mic, RotateCcw, Square, Turtle, Volume2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ALL_LESSONS, acceptedForms, findLesson } from '../../learn/content';
@@ -7,6 +7,7 @@ import { judge, type Verdict } from '../../learn/score';
 import { MAX_TRIES, buildSteps, summarize, xpFor, type StepOutcome } from '../../learn/session';
 import { useProgress } from '../../learn/useProgress';
 import { VoiceError, VoiceRecorder, canRecord, MAX_RECORD_SECONDS } from '../../voice/recorder';
+import { playWav, stopPlayback } from '../../voice/playback';
 import { canSpeak, speak, stopSpeaking, unlockSpeech } from '../../voice/tts';
 import { useAi } from '../../voice/useAi';
 import { Button, LinkButton } from '../../ui/Button';
@@ -20,10 +21,13 @@ import '../translator/translator.css';
 import './learn.css';
 
 type Phase = 'ready' | 'recording' | 'working' | 'feedback';
+const AUTO_NEXT_MS = 1800;
+const BAR_SHAPE = [0.35, 0.6, 0.85, 1, 0.8, 1, 0.85, 0.6, 0.35];
 
 interface Feedback {
   verdict: Verdict;
   heard: string;
+  quiet: boolean;
 }
 
 export function LessonPage() {
@@ -59,9 +63,11 @@ function Session({ lessonId }: { lessonId: string }) {
   const [hint, setHint] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [seconds, setSeconds] = useState(0);
+  const [level, setLevel] = useState(0);
   const recorder = useRef<VoiceRecorder | null>(null);
   const saved = useRef(false);
   const timer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+  const lastWav = useRef<Uint8Array<ArrayBuffer> | null>(null);
 
   const step = steps[index];
   const finished = index >= steps.length;
@@ -70,6 +76,7 @@ function Session({ lessonId }: { lessonId: string }) {
   useEffect(
     () => () => {
       clearInterval(timer.current);
+      stopPlayback();
       recorder.current?.cancel();
       stopSpeaking();
     },
@@ -83,6 +90,19 @@ function Session({ lessonId }: { lessonId: string }) {
       finishLesson(lessonId, summary.stars as 1 | 2 | 3, summary.xp);
     }
   }, [finished, summary, finishLesson, lessonId]);
+
+  // Tras acertar, la app pasa sola a la siguiente frase (o se puede pulsar «Siguiente» para ir antes).
+  const advance = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    if (phase !== 'feedback' || feedback?.verdict !== 'ok') return;
+    try {
+      navigator.vibrate?.(40);
+    } catch {
+      /* sin vibración */
+    }
+    const t = setTimeout(() => advance.current(), AUTO_NEXT_MS);
+    return () => clearTimeout(t);
+  }, [phase, feedback]);
 
   const say = (text: string, rate = 1) => {
     unlockSpeech();
@@ -124,7 +144,7 @@ function Session({ lessonId }: { lessonId: string }) {
     }
     const rec = new VoiceRecorder();
     try {
-      await rec.start(() => void stop());
+      await rec.start(() => void stop(), setLevel);
     } catch (e) {
       setError(e instanceof VoiceError ? e.message : errorMessage(e));
       return;
@@ -141,15 +161,17 @@ function Session({ lessonId }: { lessonId: string }) {
     if (!rec || !step) return;
     recorder.current = null;
     clearInterval(timer.current);
+    setLevel(0);
     setPhase('working');
     try {
       const recording = await rec.stop();
       const client = await ai.get();
       if (!client) throw new Error('Las lecciones necesitan «Compartir con tu pareja» activado.');
+      lastWav.current = recording.wav;
       const heard = (await client.transcribe(recording.wav, 'ja')).trim();
       const result = judge(heard, acceptedForms(step.item));
       setTries((t) => t + 1);
-      setFeedback({ verdict: result.verdict, heard });
+      setFeedback({ verdict: result.verdict, heard, quiet: recording.quiet });
       setPhase('feedback');
     } catch (e) {
       setError(e instanceof Error ? e.message : errorMessage(e));
@@ -234,44 +256,54 @@ function Session({ lessonId }: { lessonId: string }) {
   const passed = feedback?.verdict === 'ok';
   const exhausted = feedback !== null && !passed && tries >= MAX_TRIES;
   const reveal = step.kind === 'repeat' || hint || exhausted || passed;
+  advance.current = () => finishStep(passed, tries);
+  const mood = phase === 'feedback' ? (passed ? 'is-ok' : exhausted ? 'is-miss' : 'is-retry') : phase === 'recording' ? 'is-rec' : '';
 
   return (
     <div className="stack">
-      <div className="learn-bar" role="progressbar" aria-label="Progreso de la lección" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={index}>
-        <span style={{ width: `${(index / steps.length) * 100}%` }} />
+      <div className="step-dots" role="progressbar" aria-label="Progreso de la lección" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={index}>
+        {steps.map((s, i) => {
+          const o = outcomes[i];
+          const cls = o ? (o.passed ? 'done' : 'missed') : i === index ? 'now' : '';
+          return <span key={`${s.kind}-${i}`} className={cls} />;
+        })}
       </div>
 
-      <Card>
-        <div className="stack">
-          <p className="muted small">
-            {step.kind === 'repeat' ? 'Escucha y repite' : 'Dilo en japonés'} · {index + 1} de {steps.length}
-          </p>
-          {step.kind === 'say' && <p className="tr-big">{item.es}</p>}
-          {reveal ? (
-            <div>
-              <p className="learn-ja" lang="ja">
-                {item.ja}
-              </p>
-              <p>{toRomaji(item.kana)}</p>
-              {step.kind === 'repeat' && <p className="muted">{item.es}</p>}
-            </div>
-          ) : (
-            <Button small icon={<Eye size={16} />} onClick={() => setHint(true)}>
-              Ver pista
+      <div className={`lesson-card ${mood}`}>
+        <p className="lesson-kind">
+          {step.kind === 'repeat' ? <Volume2 size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
+          {step.kind === 'repeat' ? 'Escucha y repite' : 'Dilo en japonés'} · {index + 1} de {steps.length}
+        </p>
+        {step.kind === 'say' && <p className="lesson-es">{item.es}</p>}
+        {reveal ? (
+          <div className="lesson-reveal">
+            <p className="lesson-ja" lang="ja">
+              {item.ja}
+            </p>
+            <p className="lesson-romaji">{toRomaji(item.kana)}</p>
+            {step.kind === 'repeat' && <p className="muted">{item.es}</p>}
+          </div>
+        ) : (
+          <Button small icon={<Eye size={16} />} onClick={() => setHint(true)}>
+            Ver pista
+          </Button>
+        )}
+        {canSpeak() && reveal && (
+          <div className="icon-row">
+            <Button small icon={<Volume2 size={16} />} onClick={() => say(item.ja)}>
+              Escuchar
             </Button>
-          )}
-          {canSpeak() && reveal && (
-            <div className="icon-row">
-              <Button small icon={<Volume2 size={16} />} onClick={() => say(item.ja)}>
-                Escuchar
-              </Button>
-              <Button small icon={<Turtle size={16} />} onClick={() => say(item.ja, 0.6)}>
-                Más lento
-              </Button>
-            </div>
-          )}
-          {phase === 'feedback' && feedback && (
-            <div className={`fb ${passed ? 'fb-ok' : feedback.verdict === 'close' ? 'fb-close' : 'fb-miss'}`} role="status">
+            <Button small icon={<Turtle size={16} />} onClick={() => say(item.ja, 0.6)}>
+              Más lento
+            </Button>
+          </div>
+        )}
+        {phase === 'feedback' && feedback && (
+          <div className={`fb ${passed ? 'fb-ok' : feedback.verdict === 'close' ? 'fb-close' : 'fb-miss'}`} role="status">
+            <span className="fb-icon" aria-hidden="true">
+              {passed ? <Check size={22} /> : <X size={22} />}
+            </span>
+            <span>
               {passed ? (
                 <>¡Muy bien! Te he entendido: «{feedback.heard}» · +{xpFor({ passed: true, tries })} puntos</>
               ) : exhausted ? (
@@ -279,12 +311,21 @@ function Session({ lessonId }: { lessonId: string }) {
               ) : (
                 <>
                   {feedback.verdict === 'close' ? 'Casi.' : 'No te he entendido bien.'} Entendí «{feedback.heard || '…'}». Inténtalo otra vez ({tries} de {MAX_TRIES}).
+                  {feedback.quiet && ' Se oyó muy bajito: acerca el móvil a la boca.'}
                 </>
               )}
-            </div>
-          )}
-        </div>
-      </Card>
+            </span>
+          </div>
+        )}
+        {phase === 'feedback' && feedback && lastWav.current && (
+          <div className="icon-row">
+            <Button small icon={<Ear size={16} />} onClick={() => lastWav.current && playWav(lastWav.current)}>
+              Oír mi grabación
+            </Button>
+          </div>
+        )}
+        {passed && phase === 'feedback' && <div className="auto-next" style={{ animationDuration: `${AUTO_NEXT_MS}ms` }} aria-hidden="true" />}
+      </div>
 
       {error && (
         <Notice tone="danger" role="alert">
@@ -297,7 +338,7 @@ function Session({ lessonId }: { lessonId: string }) {
           <button type="button" className="mic-circle" aria-label={tries === 0 ? 'Hablar' : 'Intentarlo otra vez'} onClick={() => void begin()}>
             <Mic size={34} aria-hidden="true" />
           </button>
-          <span className="muted small">Pulsa y habla</span>
+          <span className="muted small">Pulsa, espera «Te escucho» y habla</span>
           <button type="button" className="text-link" onClick={() => finishStep(false, MAX_TRIES)}>
             Saltar (no puedo hablar ahora)
           </button>
@@ -306,9 +347,17 @@ function Session({ lessonId }: { lessonId: string }) {
 
       {phase === 'recording' && (
         <div className="mic-zone">
-          <button type="button" className="mic-circle rec" aria-label="Terminar" onClick={() => void stop()}>
-            <Square size={30} aria-hidden="true" />
-          </button>
+          <div className="mic-stage" style={{ ['--lvl' as string]: level.toFixed(2) }}>
+            <span className="mic-ring" aria-hidden="true" />
+            <button type="button" className="mic-circle rec" aria-label="Terminar" onClick={() => void stop()}>
+              <Square size={30} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="meter" aria-hidden="true">
+            {BAR_SHAPE.map((w, i) => (
+              <span key={i} style={{ height: `${Math.max(8, Math.round(level * w * 100))}%` }} />
+            ))}
+          </div>
           <span role="status" aria-live="polite" className="muted small">
             Te escucho… {seconds} s · pulsa al terminar
           </span>
@@ -316,9 +365,14 @@ function Session({ lessonId }: { lessonId: string }) {
       )}
 
       {phase === 'working' && (
-        <p role="status" aria-live="polite" className="muted" style={{ textAlign: 'center' }}>
-          Comprobando tu pronunciación…
-        </p>
+        <div className="mic-zone" role="status" aria-live="polite">
+          <span className="thinking" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+          <span className="muted">Comprobando tu pronunciación…</span>
+        </div>
       )}
 
       {phase === 'feedback' && feedback && (

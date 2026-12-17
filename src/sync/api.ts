@@ -116,8 +116,9 @@ export class SyncApi {
   }
 
   /** Transcribe un audio WAV (16 kHz, mono) con Whisper. El audio no se guarda en el servidor. */
-  async aiTranscribe(room: string, wav: Uint8Array<ArrayBuffer>, lang: 'es' | 'ja'): Promise<string> {
-    const res = await this.request(`/v1/ai/stt?room=${room}&lang=${lang}`, { method: 'POST', body: wav, headers: { 'Content-Type': 'audio/wav' } }, 60_000);
+  async aiTranscribe(room: string, wav: Uint8Array<ArrayBuffer>, lang: 'es' | 'ja', hint?: string): Promise<string> {
+    const prompt = hint ? `&prompt=${encodeURIComponent(hint.slice(0, 300))}` : '';
+    const res = await this.request(`/v1/ai/stt?room=${room}&lang=${lang}${prompt}`, { method: 'POST', body: wav, headers: { 'Content-Type': 'audio/wav' } }, 60_000);
     return ((await res.json()) as { text: string }).text;
   }
 

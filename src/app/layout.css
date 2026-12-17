@@ -1649,3 +1649,247 @@
 .status-strip .sync-status-link {
   text-decoration: none;
 }
+
+/* ===== Itinerario por días (rediseño) ===== */
+.day-strip {
+  gap: var(--sp-2);
+  padding-bottom: var(--sp-1);
+}
+.day-chip {
+  position: relative;
+  min-width: 4.25rem;
+  min-height: 5.25rem;
+  padding: var(--sp-2) var(--sp-2);
+  gap: 1px;
+  border-radius: var(--r-lg);
+  border: 1.5px solid var(--c-border);
+  background: var(--c-surface);
+}
+.day-chip .dc-week {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--c-text-muted);
+}
+.day-chip .dc-num {
+  font-size: 1.625rem;
+  line-height: 1.1;
+}
+.day-chip .dc-city {
+  max-width: 4.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.6875rem;
+  color: var(--c-text-muted);
+}
+.day-chip .dc-icon {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  display: inline-flex;
+  color: var(--c-accent);
+}
+.day-chip[aria-pressed='true'] {
+  background: var(--c-accent);
+  border-color: var(--c-accent);
+  color: var(--c-on-accent);
+}
+.day-chip[aria-pressed='true'] .dc-week,
+.day-chip[aria-pressed='true'] .dc-city,
+.day-chip[aria-pressed='true'] .dc-icon {
+  color: var(--c-on-accent);
+  opacity: 0.9;
+}
+.day-chip.is-today:not([aria-pressed='true']) {
+  border-color: var(--c-accent);
+}
+.day-nav {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+.day-nav button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 2.5rem;
+  padding: 0 var(--sp-3);
+  border: 0;
+  border-radius: var(--r-full);
+  background: var(--c-surface-2);
+  color: var(--c-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.day-nav button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.day-count {
+  font-weight: 500;
+  color: var(--c-text-muted);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+/* Cada actividad es su propia tarjeta */
+.ac-list,
+.ac-list.reorder-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.ac-list .reorder-item {
+  overflow: visible;
+  list-style: none;
+}
+.ac {
+  padding: var(--sp-3);
+  border: 1px solid var(--c-border);
+  border-left: 5px solid var(--c-accent);
+  border-radius: var(--r-lg);
+  background: var(--c-surface);
+  box-shadow: 0 1px 2px rgba(34, 33, 31, 0.04);
+}
+.ac.status-hecha {
+  border-left-color: var(--c-success);
+  background: var(--c-success-soft);
+}
+.ac.status-omitida {
+  border-left-color: var(--c-border-strong);
+  opacity: 0.65;
+}
+.ac.has-clash {
+  border-left-color: var(--c-danger);
+}
+.ac-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.ac .drag-handle {
+  flex: none;
+  width: 18px;
+  min-height: 44px;
+  margin-left: -6px;
+  opacity: 0.4;
+}
+.ac-time {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 3.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.ac-time strong {
+  font-size: 1.25rem;
+  line-height: 1.1;
+}
+.ac-time span {
+  font-size: 0.75rem;
+  color: var(--c-text-muted);
+}
+.ac-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ac-title {
+  font-size: 1.0625rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.ac.is-done .ac-title {
+  color: var(--c-text-muted);
+}
+.ac-loc {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-sm, 0.875rem);
+  color: var(--c-text-muted);
+}
+.ac-side {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.ac-go {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  background: var(--c-info-soft);
+  color: var(--c-info);
+}
+.ac-extra {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+  margin-top: var(--sp-2);
+  padding-left: calc(3.5rem + var(--sp-3));
+}
+.ac-missing {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-sm, 0.875rem);
+  color: var(--c-warning);
+}
+
+.ac-loc {
+  display: block;
+}
+.ac-loc svg {
+  display: inline;
+  vertical-align: -2px;
+  margin-right: 2px;
+}
+.ac-row {
+  gap: var(--sp-2);
+}
+.ac-time {
+  width: 3.1rem;
+}
+.ac-side {
+  gap: 0.375rem;
+}
+.ac-go {
+  width: 2.25rem;
+  height: 2.25rem;
+}
+.ac-extra {
+  padding-left: calc(3.1rem + var(--sp-2));
+}
+.spread:has(> .section-title .day-count) {
+  flex-wrap: wrap;
+  row-gap: var(--sp-2);
+}
+.spread:has(> .section-title .day-count) .btn {
+  white-space: nowrap;
+}
