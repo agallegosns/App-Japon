@@ -1,4 +1,6 @@
+import { GraduationCap } from 'lucide-react';
 import { useState } from 'react';
+import { LinkButton } from '../../ui/Button';
 import { OnlineGate } from '../../ui/OnlineGate';
 import { PageHeader } from '../../ui/PageHeader';
 import { Segmented } from '../../ui/Segmented';
@@ -12,7 +14,11 @@ export function TranslatorPage() {
   const [tab, setTab] = useState<Tab>('camara');
   return (
     <>
-      <PageHeader title="Traductor" subtitle="Cámara, voz y texto · japonés y español" />
+      <PageHeader
+        title="Traductor"
+        subtitle="Cámara, voz y texto · japonés y español"
+        actions={<LinkButton to="/traductor/aprender" variant="ghost" icon={<GraduationCap size={22} />} label="Aprender japonés" />}
+      />
       <OnlineGate feature="El traductor">
         <div className="stack-lg">
           <Segmented<Tab>

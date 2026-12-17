@@ -46,6 +46,7 @@ existen en cada iPhone y en las copias de seguridad que hagas.
   (un Worker gratuito de Cloudflare propio) solo guarda datos ilegibles. Se sincroniza solo al abrir la app, al recuperar la conexión y
   poco después de cada cambio. Sin conexión, cada móvil sigue funcionando y se pone al día al volver.
 - **Menú superior:** el botón **¥ ⇄ €** está en todas las pantallas y abre el conversor sin salir de donde estás.
+- **Aprender japonés** (v0.11.0, desde Traductor → icono del birrete, o la tarjeta de Inicio): curso por niveles, del 0 (hiragana hablado) al 7 (japonés profesional), con 24 lecciones de 6 frases. **Siempre se responde hablando**: oyes la frase, la repites y la app te dice si te ha entendido; después las dices tú desde el español. Puntos, racha diaria y meta de 30 puntos. Necesita Internet y el código de pareja (usa la misma IA de voz). El progreso se guarda solo en cada móvil.
 - **Traductor** (necesita Internet), con tres pestañas: **Cámara** (japonés → español; la foto no sale del móvil, solo el texto reconocido),
   **Voz** (conversación: hablas en español y sale en japonés escrito grande y en voz alta; la otra persona habla en japonés y lo lees en español)
   y **Texto** (escribir o dictar con el micrófono del teclado, en los dos sentidos). La voz y la traducción con IA usan tu Worker de Cloudflare
@@ -78,6 +79,7 @@ app nunca se recarga sola y las actualizaciones no tocan tus datos.
 | 3. Reservas, itinerario y almacenamiento | Hecha. Pendiente de verificar en dispositivo. |
 | v0.4.0: escalas, aeropuertos, alojamiento por día, sin códigos | Hecha. Probada en CI; pendiente de verificar en dispositivo. |
 | Traductor con cámara | Hecho. La cámara, el OCR y la traducción en línea están pendientes de verificar en iPhone. |
+| Curso de japonés hablado (v0.11.0) | Hecho y probado con micrófono e IA simulados (295 tests, Chromium). Pendiente de verificar en iPhone: que Whisper entienda bien tu japonés y que la voz japonesa del iPhone esté instalada. |
 | Traductor por voz y texto (v0.10.0) | Hecho y probado con micrófono simulado en Chromium; la IA real (Whisper, m2m100) y el iPhone están pendientes de verificar. |
 | Mapa | Pendiente (con conexión). |
 

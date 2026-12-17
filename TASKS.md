@@ -169,7 +169,10 @@ iPhone · **[pendiente]** sin hacer · **[bloqueado]** depende de algo externo.
 - [hecho] Grabación de voz (`src/voice/recorder.ts`): MediaRecorder → mono 16 kHz → WAV; probada en Chromium con micrófono simulado.
 - [hecho] Voz del iPhone para hablar (`src/voice/tts.ts`, speechSynthesis ja-JP / es-ES).
 - [dispositivo] Probar en los iPhones con el Worker real: permiso de micrófono, calidad de Whisper y m2m100 en japonés, voz japonesa instalada.
-- [pendiente] Curso de japonés hablado por niveles (siguiente).
+- [hecho] Curso de japonés hablado (v0.11.0): `src/learn/` (contenido, puntuación, progreso, sesión) y `src/features/learn/` (pantallas). 8 niveles, 24 lecciones.
+- [dispositivo] Comprobar en el iPhone que Whisper puntúa bien el japonés hablado (umbral «bien» 0,75 en `src/learn/score.ts`; ajustarlo si es muy estricto o muy laxo).
+- [pendiente] Que una persona nativa revise los niveles 6 y 7 (matices de cortesía) y las lecturas de todo el curso.
+- [pendiente] Ideas siguientes: repaso espaciado de frases falladas, katakana, lecciones de lectura de kanji de carteles de estación.
 
 ## Siguientes fases (no empezar sin petición)
 

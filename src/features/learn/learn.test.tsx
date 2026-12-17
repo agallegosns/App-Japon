@@ -1,0 +1,156 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { LEVELS } from '../../learn/content';
+import { loadProgress } from '../../learn/progress';
+import { buildSteps } from '../../learn/session';
+
+const state = vi.hoisted(() => ({
+  shared: true,
+  heard: vi.fn(),
+  spoken: [] as { text: string; rate: number }[],
+}));
+
+vi.mock('../../voice/useAi', () => ({
+  useAi: () => ({ shared: state.shared, get: async () => (state.shared ? { transcribe: state.heard, translate: vi.fn() } : null) }),
+}));
+vi.mock('../../voice/recorder', () => {
+  class VoiceRecorder {
+    async start() {}
+    async stop() {
+      return { wav: new Uint8Array(new ArrayBuffer(2000)), seconds: 2 };
+    }
+    cancel() {}
+  }
+  class VoiceError extends Error {}
+  return { VoiceRecorder, VoiceError, canRecord: () => true, MAX_RECORD_SECONDS: 45 };
+});
+vi.mock('../../voice/tts', () => ({
+  canSpeak: () => true,
+  unlockSpeech: () => {},
+  stopSpeaking: () => {},
+  speak: async (text: string, _lang: string, opts: { rate?: number } = {}) => {
+    state.spoken.push({ text, rate: opts.rate ?? 1 });
+  },
+}));
+
+import { LearnPage } from './LearnPage';
+import { LessonPage } from './LessonPage';
+
+function show(path: string) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/traductor/aprender" element={<LearnPage />} />
+        <Route path="/traductor/aprender/:id" element={<LessonPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+const lesson = LEVELS[0]!.lessons[0]!;
+const steps = buildSteps(lesson);
+
+beforeEach(() => {
+  localStorage.clear();
+  state.shared = true;
+  state.spoken = [];
+  state.heard = vi.fn();
+});
+
+async function speakOnce(user: ReturnType<typeof userEvent.setup>, start: RegExp) {
+  await user.click(screen.getByRole('button', { name: start }));
+  await user.click(await screen.findByRole('button', { name: 'Terminar' }));
+}
+
+describe('pantalla del curso', () => {
+  it('muestra los niveles, deja abierta solo la primera lección y ofrece empezar', () => {
+    show('/traductor/aprender');
+    expect(screen.getByRole('link', { name: /Empezar el curso/ })).toHaveAttribute('href', '/traductor/aprender/n0-vocales');
+    for (const level of LEVELS) expect(screen.getByText(level.title)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Las cinco vocales/ })).toBeInTheDocument();
+    expect(screen.getAllByLabelText('Bloqueada').length).toBe(LEVELS.flatMap((l) => l.lessons).length - 1);
+  });
+
+  it('avisa de que hace falta el código de pareja', () => {
+    show('/traductor/aprender');
+    expect(screen.getByText(/solo se activa con el código de pareja/)).toBeInTheDocument();
+  });
+});
+
+describe('lección hablada', () => {
+  it('completa una lección diciendo todo bien: suma puntos, 3 estrellas y desbloquea la siguiente', async () => {
+    let n = 0;
+    state.heard.mockImplementation(async () => steps[n++]?.item.ja ?? '');
+    const user = userEvent.setup();
+    show(`/traductor/aprender/${lesson.id}`);
+    await user.click(screen.getByRole('button', { name: 'Empezar' }));
+    await waitFor(() => expect(state.spoken[0]?.text).toBe(lesson.items[0]!.ja)); // la primera frase se oye al empezar
+
+    for (let i = 0; i < steps.length; i++) {
+      await speakOnce(user, /^Hablar$/);
+      expect(await screen.findByText(/¡Muy bien!/)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Siguiente' }));
+    }
+    expect(await screen.findByText('¡Lección superada!')).toBeInTheDocument();
+    expect(screen.getByText(/\+120 puntos/)).toBeInTheDocument();
+    expect(state.heard).toHaveBeenCalledTimes(12);
+    expect(state.heard.mock.calls[0]?.[1]).toBe('ja');
+
+    const p = loadProgress();
+    expect(p.xp).toBe(120);
+    expect(p.lessons[lesson.id]?.stars).toBe(3);
+    expect(screen.getByRole('link', { name: /Siguiente lección/ })).toHaveAttribute('href', '/traductor/aprender/n0-ka');
+  });
+
+  it('si no se entiende, da tres intentos y luego sigue sin puntos', async () => {
+    state.heard.mockResolvedValue('zzzzzz');
+    const user = userEvent.setup();
+    show(`/traductor/aprender/${lesson.id}`);
+    await user.click(screen.getByRole('button', { name: 'Empezar' }));
+
+    await speakOnce(user, /^Hablar$/);
+    expect(await screen.findByText(/Inténtalo otra vez \(1 de 3\)/)).toBeInTheDocument();
+    await speakOnce(user, /^Intentarlo otra vez$/);
+    expect(await screen.findByText(/\(2 de 3\)/)).toBeInTheDocument();
+    await speakOnce(user, /^Intentarlo otra vez$/);
+    expect(await screen.findByText(/Sin puntos esta vez/)).toBeInTheDocument();
+    expect(screen.getByText(/Escucha y repite · 1 de 12/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Siguiente' }));
+    expect(screen.getByText(/Escucha y repite · 2 de 12/)).toBeInTheDocument();
+    expect(loadProgress().xp).toBe(0);
+  });
+
+  it('se puede saltar un ejercicio, pero una lección casi toda saltada no se da por superada', async () => {
+    const user = userEvent.setup();
+    show(`/traductor/aprender/${lesson.id}`);
+    await user.click(screen.getByRole('button', { name: 'Empezar' }));
+    for (let i = 0; i < 12; i++) await user.click(screen.getByRole('button', { name: /Saltar/ }));
+    expect(await screen.findByText(/Hace falta acertar al menos el 60 %/)).toBeInTheDocument();
+    expect(loadProgress().lessons[lesson.id]).toBeUndefined();
+    expect(state.heard).not.toHaveBeenCalled();
+  });
+
+  it('en la segunda vuelta oculta la frase hasta pedir la pista', async () => {
+    const user = userEvent.setup();
+    show(`/traductor/aprender/${lesson.id}`);
+    await user.click(screen.getByRole('button', { name: 'Empezar' }));
+    for (let i = 0; i < 6; i++) await user.click(screen.getByRole('button', { name: /Saltar/ }));
+    expect(screen.getByText(/Dilo en japonés · 7 de 12/)).toBeInTheDocument();
+    const target = steps[6]!.item;
+    expect(screen.getByText(target.es)).toBeInTheDocument();
+    expect(screen.queryByText(target.ja)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Ver pista/ }));
+    expect(screen.getByText(target.ja)).toBeInTheDocument();
+  });
+
+  it('sin código de pareja no deja hacer la lección y una lección inexistente da error', () => {
+    state.shared = false;
+    const first = show(`/traductor/aprender/${lesson.id}`);
+    expect(screen.getByText(/solo se activa con el código de pareja/)).toBeInTheDocument();
+    first.unmount();
+    show('/traductor/aprender/no-existe');
+    expect(screen.getByRole('alert')).toHaveTextContent('Esa lección no existe');
+  });
+});

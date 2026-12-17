@@ -5,6 +5,8 @@ import {
   ChevronRight,
   CloudDownload,
   Compass,
+  Flame,
+  GraduationCap,
   Languages,
   Map,
   Pencil,
@@ -17,6 +19,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useOnline } from '../../app/useConnectivity';
 import { calendarMarkers, monthOf } from '../../models/calendar';
+import { DAILY_GOAL, loadProgress, localDate, nextLessonId, streak, todayXp } from '../../learn/progress';
+import { findLesson } from '../../learn/content';
 import { homeDay } from '../../models/dayEvents';
 import { formatDateRange, formatLdt, nowInZone } from '../../models/datetime';
 import { CATEGORY_LABEL } from '../../models/labels';
@@ -112,9 +116,33 @@ function TripHome({ data }: { data: AppData }) {
       )}
 
       <QuickLinks />
+      <LearnToday />
       <Upcoming data={data} now={now} />
       <StatusStrip />
     </div>
+  );
+}
+
+/** Atajo al curso de japonés: racha, meta del día y la lección que toca. */
+function LearnToday() {
+  const progress = useMemo(() => loadProgress(), []);
+  const today = localDate();
+  const nextId = nextLessonId(progress);
+  const next = nextId ? findLesson(nextId) : null;
+  const days = streak(progress, today);
+  const xp = todayXp(progress, today);
+  return (
+    <Card title="Aprende japonés">
+      <div className="stack">
+        <p className="muted small" style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)' }}>
+          <Flame size={16} aria-hidden="true" />
+          {days} {days === 1 ? 'día seguido' : 'días seguidos'} · hoy {Math.min(xp, DAILY_GOAL)} de {DAILY_GOAL} puntos
+        </p>
+        <LinkButton to={next ? `/traductor/aprender/${next.lesson.id}` : '/traductor/aprender'} variant="secondary" icon={<GraduationCap size={18} />}>
+          {next ? `Siguiente: ${next.lesson.title}` : 'Ver el curso'}
+        </LinkButton>
+      </div>
+    </Card>
   );
 }
 

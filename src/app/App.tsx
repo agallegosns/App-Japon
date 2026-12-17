@@ -6,6 +6,8 @@ import { BookingFormPage } from '../features/bookings/BookingFormPage';
 import { BookingsPage } from '../features/bookings/BookingsPage';
 import { ActivityFormPage } from '../features/itinerary/ActivityFormPage';
 import { ItineraryPage } from '../features/itinerary/ItineraryPage';
+import { LearnPage } from '../features/learn/LearnPage';
+import { LessonPage } from '../features/learn/LessonPage';
 import { MapPage } from '../features/map/MapPage';
 import { OfflinePrepPage } from '../features/offline/OfflinePrepPage';
 import { SettingsPage } from '../features/settings/SettingsPage';
@@ -42,6 +44,8 @@ export function AppRoutes() {
       <Route path="/itinerario/:id/editar" element={<ActivityFormPage />} />
       <Route path="/mapa" element={<MapPage />} />
       <Route path="/traductor" element={<TranslatorPage />} />
+      <Route path="/traductor/aprender" element={<LearnPage />} />
+      <Route path="/traductor/aprender/:id" element={<LessonPage />} />
       <Route path="/reservas" element={<BookingsPage />} />
       <Route path="/reservas/nueva" element={<BookingFormPage />} />
       <Route path="/reservas/:id" element={<BookingDetailPage />} />
