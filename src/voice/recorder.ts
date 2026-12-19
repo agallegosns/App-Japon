@@ -1,4 +1,4 @@
-import { encodeWav, mixToMono, normalizePeak, padSilence, peakLevel, resample, STT_SAMPLE_RATE } from './wav';
+import { encodeWav, mixToMono, peakLevel, resample, STT_SAMPLE_RATE } from './wav';
 
 /**
  * Grabación de voz con el micrófono (MediaRecorder) y conversión a WAV mono de 16 kHz, que es lo que entiende Whisper.
@@ -14,7 +14,6 @@ export const QUIET_PEAK = 0.08;
 const WARMUP_MS = 400;
 /** Y al pulsar «terminar» se sigue grabando un momento, para no cortar la última sílaba. */
 const TAIL_MS = 450;
-const PAD_MS = 300;
 const STOP_TIMEOUT_MS = 3000;
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -131,8 +130,8 @@ export class VoiceRecorder {
     const seconds = samples.length / STT_SAMPLE_RATE;
     const peak = peakLevel(samples);
     if (seconds < MIN_SECONDS || peak < SILENCE_PEAK) throw new VoiceError('No se oyó nada. Habla más cerca del micrófono.', 'empty');
-    const clean = padSilence(normalizePeak(samples), STT_SAMPLE_RATE, PAD_MS);
-    return { wav: encodeWav(clean, STT_SAMPLE_RATE), seconds, peak, quiet: peak < QUIET_PEAK };
+    // Se envía tal cual (como en la v0.11, que entendía mejor): subir el volumen también subía el ruido.
+    return { wav: encodeWav(samples, STT_SAMPLE_RATE), seconds, peak, quiet: peak < QUIET_PEAK };
   }
 
   cancel(): void {

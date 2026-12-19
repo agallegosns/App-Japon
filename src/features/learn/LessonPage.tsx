@@ -1,10 +1,11 @@
-import { Check, Ear, Eye, Mic, RotateCcw, Square, Turtle, Volume2, X } from 'lucide-react';
+import { Check, Ear, Eye, ListChecks, Mic, MicOff, RotateCcw, Square, Turtle, Volume2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ALL_LESSONS, acceptedForms, findLesson } from '../../learn/content';
 import { toRomaji } from '../../learn/romaji';
-import { judge, type Verdict } from '../../learn/score';
-import { MAX_TRIES, buildSteps, summarize, xpFor, type StepOutcome } from '../../learn/session';
+import { judge, looksLikeNoise, type Verdict } from '../../learn/score';
+import { MAX_TRIES, XP_PICK, buildSteps, isPick, summarize, withoutVoice, xpFor, type Step, type StepOutcome } from '../../learn/session';
+import { useOnline } from '../../app/useConnectivity';
 import { useProgress } from '../../learn/useProgress';
 import { VoiceError, VoiceRecorder, canRecord, MAX_RECORD_SECONDS } from '../../voice/recorder';
 import { playWav, stopPlayback } from '../../voice/playback';
@@ -13,7 +14,6 @@ import { useAi } from '../../voice/useAi';
 import { Button, LinkButton } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { Notice } from '../../ui/Notice';
-import { OnlineGate } from '../../ui/OnlineGate';
 import { PageHeader } from '../../ui/PageHeader';
 import { errorMessage } from '../../ui/States';
 import { Stars } from './LearnPage';
@@ -28,6 +28,8 @@ interface Feedback {
   verdict: Verdict;
   heard: string;
   quiet: boolean;
+  /** No se oyó a la persona (silencio o frase inventada por la IA): no gasta intento. */
+  noise?: boolean;
 }
 
 export function LessonPage() {
@@ -41,9 +43,7 @@ export function LessonPage() {
           Esa lección no existe. <Link to="/traductor/aprender">Volver al curso</Link>
         </Notice>
       ) : (
-        <OnlineGate feature="Las lecciones habladas">
-          <Session key={found.lesson.id} lessonId={found.lesson.id} />
-        </OnlineGate>
+        <Session key={found.lesson.id} lessonId={found.lesson.id} />
       )}
     </>
   );
@@ -51,8 +51,11 @@ export function LessonPage() {
 
 function Session({ lessonId }: { lessonId: string }) {
   const lesson = findLesson(lessonId)!.lesson;
-  const steps = useMemo(() => buildSteps(lesson), [lesson]);
+  const [steps, setSteps] = useState<Step[]>(() => buildSteps(lesson));
   const ai = useAi();
+  const online = useOnline();
+  const voiceOk = ai.shared && canRecord() && online;
+  const [picked, setPicked] = useState<string | null>(null);
   const { finishLesson } = useProgress();
   const [started, setStarted] = useState(false);
   const [index, setIndex] = useState(0);
@@ -129,19 +132,49 @@ function Session({ lessonId }: { lessonId: string }) {
     setHint(false);
     setError(null);
     setPhase('ready');
+    setPicked(null);
     const upcoming = steps[nextIndex];
     if (upcoming?.kind === 'repeat' && canSpeak()) say(upcoming.item.ja);
   };
 
-  const start = () => {
+  const start = (voice: boolean) => {
+    const fresh = buildSteps(lesson, { voice });
+    setSteps(fresh);
     setStarted(true);
-    const first = steps[0];
-    if (first && canSpeak()) say(first.item.ja);
+    const first = fresh[0];
+    if (first?.kind === 'repeat' && canSpeak()) say(first.item.ja);
   };
 
   const finishStep = (passed: boolean, usedTries: number) => {
-    setOutcomes((o) => [...o, { passed, tries: usedTries }]);
+    setOutcomes((o) => [...o, { passed, tries: usedTries, pick: step ? isPick(step) : false }]);
     enterStep(index + 1);
+  };
+
+  /** Lo que queda de la lección pasa a ejercicios de elegir. */
+  const goSilent = () => {
+    hush();
+    setSteps((all) => withoutVoice(lesson, all, index));
+    setFeedback(null);
+    setTries(0);
+    setError(null);
+    setPhase('ready');
+  };
+
+  const choose = (option: string) => {
+    if (!step || !isPick(step) || picked) return;
+    const right = option === step.answer;
+    setPicked(option);
+    setTries(1);
+    setFeedback({ verdict: right ? 'ok' : 'retry', heard: option, quiet: false });
+    setPhase('feedback');
+    if (right && canSpeak()) say(step.item.ja);
+    if (!right) {
+      try {
+        navigator.vibrate?.([30, 60, 30]);
+      } catch {
+        /* sin vibración */
+      }
+    }
   };
 
   const begin = async () => {
@@ -186,7 +219,14 @@ function Session({ lessonId }: { lessonId: string }) {
       if (!client) throw new Error('Las lecciones necesitan «Compartir con tu pareja» activado.');
       lastWav.current = recording.wav;
       const heard = (await client.transcribe(recording.wav, 'ja')).trim();
-      const result = judge(heard, acceptedForms(step.item));
+      const forms = acceptedForms(step.item);
+      if (looksLikeNoise(heard, forms)) {
+        // Silencio o frase inventada por la IA: no se ha oído a la persona, así que no cuenta como intento.
+        setFeedback({ verdict: 'retry', heard, quiet: recording.quiet, noise: true });
+        setPhase('feedback');
+        return;
+      }
+      const result = judge(heard, forms);
       setTries((t) => t + 1);
       setFeedback({ verdict: result.verdict, heard, quiet: recording.quiet });
       setPhase('feedback');
@@ -196,30 +236,33 @@ function Session({ lessonId }: { lessonId: string }) {
     }
   };
 
-  if (!ai.shared) {
-    return (
-      <Notice tone="warning">
-        Las lecciones solo se activan con el código de pareja. Abre <Link to="/ajustes">Ajustes → Compartir con tu pareja</Link> y vuelve aquí.
-      </Notice>
-    );
-  }
-  if (!canRecord()) {
-    return <Notice tone="warning">Este navegador no permite grabar voz dentro de la app, así que no se pueden hacer lecciones habladas aquí.</Notice>;
-  }
-
   if (!started) {
+    const why = !online
+      ? 'Sin conexión: hoy toca practicar sin voz (las partes habladas necesitan Internet).'
+      : !ai.shared
+        ? 'Las partes habladas solo se activan con el código de pareja (Ajustes → Compartir con tu pareja). Mientras, puedes practicar sin voz.'
+        : !canRecord()
+          ? 'Este navegador no permite grabar voz dentro de la app. Puedes practicar sin voz.'
+          : null;
     return (
       <Card>
         <div className="stack">
           <p>
             <strong>{lesson.goal}</strong>
           </p>
-          <p className="muted small">
-            {lesson.items.length} frases: primero las repites tras oírlas y luego las dices tú. Habla cerca del micrófono; la primera vez el iPhone pedirá
-            permiso.
-          </p>
-          <Button variant="primary" block icon={<Volume2 size={22} />} onClick={start}>
-            Empezar
+          {why && <Notice tone="warning">{why}</Notice>}
+          {voiceOk && (
+            <>
+              <p className="muted small">
+                Oyes y repites, eliges la traducción correcta y al final lo dices tú. Habla cerca del micrófono; la primera vez el iPhone pedirá permiso.
+              </p>
+              <Button variant="primary" block icon={<Mic size={22} />} onClick={() => start(true)}>
+                Empezar
+              </Button>
+            </>
+          )}
+          <Button variant={voiceOk ? 'secondary' : 'primary'} block icon={<ListChecks size={22} />} onClick={() => start(false)}>
+            {voiceOk ? 'Sin voz (solo elegir)' : 'Empezar sin voz'}
           </Button>
         </div>
       </Card>
@@ -255,6 +298,7 @@ function Session({ lessonId }: { lessonId: string }) {
               setHint(false);
               setError(null);
               setPhase('ready');
+              setPicked(null);
               setStarted(false);
             }}
           >
@@ -270,11 +314,15 @@ function Session({ lessonId }: { lessonId: string }) {
 
   if (!step) return null;
   const item = step.item;
+  const pick = isPick(step) ? step : null;
   const passed = feedback?.verdict === 'ok';
-  const exhausted = feedback !== null && !passed && tries >= MAX_TRIES;
-  const reveal = step.kind === 'repeat' || hint || exhausted || passed;
-  advance.current = () => finishStep(passed, tries);
-  const mood = phase === 'feedback' ? (passed ? 'is-ok' : exhausted ? 'is-miss' : 'is-retry') : phase === 'recording' ? 'is-rec' : '';
+  const exhausted = feedback !== null && !passed && (pick !== null || tries >= MAX_TRIES);
+  const reveal = step.kind === 'repeat' || step.kind === 'pick-es' || hint || exhausted || passed;
+  advance.current = () => finishStep(passed, Math.max(tries, 1));
+  const mood = phase === 'feedback' && !feedback?.noise ? (passed ? 'is-ok' : exhausted ? 'is-miss' : 'is-retry') : phase === 'recording' ? 'is-rec' : '';
+  const kindLabel = { repeat: 'Escucha y repite', say: 'Dilo en japonés', 'pick-es': '¿Qué significa?', 'pick-ja': '¿Cómo se dice en japonés?' }[step.kind];
+  const KindIcon = step.kind === 'repeat' ? Volume2 : pick ? ListChecks : Mic;
+  const voiceStep = !pick;
 
   return (
     <div className="stack">
@@ -288,10 +336,10 @@ function Session({ lessonId }: { lessonId: string }) {
 
       <div className={`lesson-card ${mood}`}>
         <p className="lesson-kind">
-          {step.kind === 'repeat' ? <Volume2 size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
-          {step.kind === 'repeat' ? 'Escucha y repite' : 'Dilo en japonés'} · {index + 1} de {steps.length}
+          <KindIcon size={16} aria-hidden="true" />
+          {kindLabel} · {index + 1} de {steps.length}
         </p>
-        {step.kind === 'say' && <p className="lesson-es">{item.es}</p>}
+        {(step.kind === 'say' || step.kind === 'pick-ja') && <p className="lesson-es">{item.es}</p>}
         {reveal ? (
           <div className="lesson-reveal">
             <p className="lesson-ja" lang="ja">
@@ -300,11 +348,11 @@ function Session({ lessonId }: { lessonId: string }) {
             <p className="lesson-romaji">{toRomaji(item.kana)}</p>
             {step.kind === 'repeat' && <p className="muted">{item.es}</p>}
           </div>
-        ) : (
+        ) : step.kind === 'say' ? (
           <Button small icon={<Eye size={16} />} onClick={() => setHint(true)}>
             Ver pista
           </Button>
-        )}
+        ) : null}
         {canSpeak() && reveal && (
           <div className="icon-row">
             {speaking ? (
@@ -324,12 +372,22 @@ function Session({ lessonId }: { lessonId: string }) {
           </div>
         )}
         {phase === 'feedback' && feedback && (
-          <div className={`fb ${passed ? 'fb-ok' : feedback.verdict === 'close' ? 'fb-close' : 'fb-miss'}`} role="status">
+          <div className={`fb ${feedback.noise ? 'fb-close' : passed ? 'fb-ok' : feedback.verdict === 'close' ? 'fb-close' : 'fb-miss'}`} role="status">
             <span className="fb-icon" aria-hidden="true">
-              {passed ? <Check size={22} /> : <X size={22} />}
+              {feedback.noise ? <MicOff size={22} /> : passed ? <Check size={22} /> : <X size={22} />}
             </span>
             <span>
-              {passed ? (
+              {feedback.noise ? (
+                <>No te he oído bien{feedback.heard ? ` (la IA entendió «${feedback.heard}»)` : ''}. No cuenta como intento: habla un poco más alto y cerca del móvil.</>
+              ) : pick ? (
+                passed ? (
+                  <>¡Correcto! · +{XP_PICK} puntos</>
+                ) : (
+                  <>
+                    Era «{pick.answer}». Sin puntos esta vez.
+                  </>
+                )
+              ) : passed ? (
                 <>¡Muy bien! Te he entendido: «{feedback.heard}» · +{xpFor({ passed: true, tries })} puntos</>
               ) : exhausted ? (
                 <>Sin puntos esta vez. Entendí «{feedback.heard || '…'}». Escucha la frase correcta y sigue.</>
@@ -342,7 +400,7 @@ function Session({ lessonId }: { lessonId: string }) {
             </span>
           </div>
         )}
-        {phase === 'feedback' && feedback && lastWav.current && (
+        {voiceStep && phase === 'feedback' && feedback && lastWav.current && (
           <div className="icon-row">
             <Button small icon={<Ear size={16} />} onClick={() => lastWav.current && playWav(lastWav.current)}>
               Oír mi grabación
@@ -358,7 +416,20 @@ function Session({ lessonId }: { lessonId: string }) {
         </Notice>
       )}
 
-      {phase === 'ready' && (
+      {pick && (
+        <div className="pick-list" role="group" aria-label="Opciones">
+          {pick.options.map((opt) => {
+            const state = picked === null ? '' : opt === pick.answer ? ' is-right' : opt === picked ? ' is-wrong' : ' is-off';
+            return (
+              <button key={opt} type="button" className={`pick-opt${state}`} disabled={picked !== null} onClick={() => choose(opt)} lang={step.kind === 'pick-ja' ? 'ja' : undefined}>
+                {opt}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {voiceStep && phase === 'ready' && (
         <div className="mic-zone">
           <button type="button" className="mic-circle" aria-label={tries === 0 ? 'Hablar' : 'Intentarlo otra vez'} disabled={preparing} onClick={() => void begin()}>
             <Mic size={34} aria-hidden="true" />
@@ -366,13 +437,18 @@ function Session({ lessonId }: { lessonId: string }) {
           <span className="muted small" role="status" aria-live="polite">
             {preparing ? 'Preparando el micrófono…' : 'Pulsa, espera «Te escucho» y habla'}
           </span>
-          <button type="button" className="text-link" onClick={() => finishStep(false, MAX_TRIES)}>
-            Saltar (no puedo hablar ahora)
-          </button>
+          <div className="skip-row">
+            <button type="button" className="text-link" onClick={() => finishStep(false, MAX_TRIES)}>
+              Saltar esta
+            </button>
+            <button type="button" className="text-link" onClick={goSilent}>
+              Seguir sin voz
+            </button>
+          </div>
         </div>
       )}
 
-      {phase === 'recording' && (
+      {voiceStep && phase === 'recording' && (
         <div className="mic-zone">
           <div className="mic-stage">
             <span className="mic-ring" aria-hidden="true" />
@@ -391,7 +467,7 @@ function Session({ lessonId }: { lessonId: string }) {
         </div>
       )}
 
-      {phase === 'working' && (
+      {voiceStep && phase === 'working' && (
         <div className="mic-zone" role="status" aria-live="polite">
           <span className="thinking" aria-hidden="true">
             <i />
@@ -405,7 +481,7 @@ function Session({ lessonId }: { lessonId: string }) {
       {phase === 'feedback' && feedback && (
         <div className="stack">
           {passed || exhausted ? (
-            <Button variant="primary" block onClick={() => finishStep(passed, tries)}>
+            <Button variant="primary" block onClick={() => finishStep(passed, Math.max(tries, 1))}>
               Siguiente
             </Button>
           ) : (
@@ -414,11 +490,16 @@ function Session({ lessonId }: { lessonId: string }) {
                 <Mic size={34} aria-hidden="true" />
               </button>
               <span className="muted small">{preparing ? 'Preparando el micrófono…' : 'Pulsa para intentarlo otra vez'}</span>
-              {canSpeak() && (
-                <Button small icon={<Volume2 size={16} />} onClick={() => say(item.ja)}>
-                  Escuchar de nuevo
-                </Button>
-              )}
+              <div className="skip-row">
+                {canSpeak() && (
+                  <button type="button" className="text-link" onClick={() => say(item.ja)}>
+                    Escuchar de nuevo
+                  </button>
+                )}
+                <button type="button" className="text-link" onClick={goSilent}>
+                  Seguir sin voz
+                </button>
+              </div>
             </div>
           )}
         </div>

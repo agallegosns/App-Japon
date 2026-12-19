@@ -464,3 +464,61 @@
     animation: none;
   }
 }
+
+/* ---- Ejercicios de elegir ---- */
+.pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.pick-opt {
+  min-height: 3.5rem;
+  padding: var(--sp-3) var(--sp-4);
+  border: 2px solid var(--c-border);
+  border-bottom-width: 4px;
+  border-radius: var(--r-lg, 16px);
+  background: var(--c-surface);
+  color: var(--c-text);
+  font: inherit;
+  font-size: 1.125rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.08s, background 0.15s, border-color 0.15s;
+}
+.pick-opt[lang='ja'] {
+  font-size: 1.375rem;
+}
+.pick-opt:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+}
+.pick-opt.is-right {
+  border-color: var(--c-success);
+  background: var(--c-success-soft);
+  animation: pop 0.35s ease-out;
+}
+.pick-opt.is-wrong {
+  border-color: var(--c-danger);
+  background: var(--c-danger-soft, #fbe9e7);
+  animation: shake 0.4s ease-in-out;
+}
+.pick-opt.is-off {
+  opacity: 0.45;
+}
+.pick-opt:disabled {
+  cursor: default;
+  color: var(--c-text);
+}
+.skip-row {
+  display: flex;
+  gap: var(--sp-4);
+  justify-content: center;
+  flex-wrap: wrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pick-opt.is-right,
+  .pick-opt.is-wrong {
+    animation: none;
+  }
+}

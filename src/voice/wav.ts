@@ -46,25 +46,6 @@ export function peakLevel(samples: Float32Array): number {
   return peak;
 }
 
-/** Sube el volumen de grabaciones bajas (hasta 12 veces) para que el pico llegue a ~0,9; no toca las que ya suenan fuerte. */
-export function normalizePeak(samples: Float32Array, target = 0.9, maxGain = 12): Float32Array {
-  const peak = peakLevel(samples);
-  if (peak === 0) return samples;
-  const gain = Math.min(maxGain, target / peak);
-  if (gain <= 1.05) return samples;
-  const out = new Float32Array(samples.length);
-  for (let i = 0; i < samples.length; i++) out[i] = (samples[i] ?? 0) * gain;
-  return out;
-}
-
-/** Añade silencio al principio y al final: Whisper reconoce mejor las palabras cortas si no empiezan de golpe. */
-export function padSilence(samples: Float32Array, sampleRate: number, ms: number): Float32Array {
-  const pad = Math.round((sampleRate * ms) / 1000);
-  const out = new Float32Array(samples.length + pad * 2);
-  out.set(samples, pad);
-  return out;
-}
-
 /** WAV PCM de 16 bits, mono. */
 export function encodeWav(samples: Float32Array, sampleRate: number = STT_SAMPLE_RATE): Uint8Array<ArrayBuffer> {
   const buffer = new ArrayBuffer(44 + samples.length * 2);

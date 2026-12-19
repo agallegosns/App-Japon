@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LEVELS } from '../../learn/content';
 import { loadProgress } from '../../learn/progress';
-import { buildSteps } from '../../learn/session';
+import { buildSteps, isPick } from '../../learn/session';
 
 const state = vi.hoisted(() => ({
   shared: true,
@@ -62,6 +62,7 @@ function show(path: string) {
 
 const lesson = LEVELS[0]!.lessons[0]!;
 const steps = buildSteps(lesson);
+const spoken = steps.filter((st) => !isPick(st));
 
 beforeEach(() => {
   localStorage.clear();
@@ -71,6 +72,17 @@ beforeEach(() => {
   state.started = 0;
   state.heard = vi.fn();
 });
+
+/** Responde el paso actual: elige la opción correcta (o una mala) o habla. */
+async function answer(user: ReturnType<typeof userEvent.setup>, i: number, right = true) {
+  const st = steps[i]!;
+  if (isPick(st)) {
+    const choice = right ? st.answer : st.options.find((o) => o !== st.answer)!;
+    await user.click(screen.getByRole('button', { name: choice }));
+  } else {
+    await speakOnce(user, /^Hablar$/);
+  }
+}
 
 async function speakOnce(user: ReturnType<typeof userEvent.setup>, start: RegExp) {
   await user.click(screen.getByRole('button', { name: start }));
@@ -95,24 +107,25 @@ describe('pantalla del curso', () => {
 describe('lección hablada', () => {
   it('completa una lección diciendo todo bien: suma puntos, 3 estrellas y desbloquea la siguiente', async () => {
     let n = 0;
-    state.heard.mockImplementation(async () => steps[n++]?.item.ja ?? '');
+    state.heard.mockImplementation(async () => spoken[n++]?.item.ja ?? '');
     const user = userEvent.setup();
     show(`/traductor/aprender/${lesson.id}`);
     await user.click(screen.getByRole('button', { name: 'Empezar' }));
     await waitFor(() => expect(state.spoken[0]?.text).toBe(lesson.items[0]!.ja)); // la primera frase se oye al empezar
 
     for (let i = 0; i < steps.length; i++) {
-      await speakOnce(user, /^Hablar$/);
-      expect(await screen.findByText(/¡Muy bien!/)).toBeInTheDocument();
+      await answer(user, i);
+      expect(await screen.findByText(isPick(steps[i]!) ? /¡Correcto!/ : /¡Muy bien!/)).toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'Siguiente' }));
     }
     expect(await screen.findByText('¡Lección superada!')).toBeInTheDocument();
-    expect(screen.getByText(/\+120 puntos/)).toBeInTheDocument();
+    // 12 hablados × 10 + 6 de elegir × 5
+    expect(screen.getByText(/\+150 puntos/)).toBeInTheDocument();
     expect(state.heard).toHaveBeenCalledTimes(12);
     expect(state.heard.mock.calls[0]?.[1]).toBe('ja');
 
     const p = loadProgress();
-    expect(p.xp).toBe(120);
+    expect(p.xp).toBe(150);
     expect(p.lessons[lesson.id]?.stars).toBe(3);
     expect(screen.getByRole('link', { name: /Siguiente lección/ })).toHaveAttribute('href', '/traductor/aprender/n0-ka');
   });
@@ -129,9 +142,9 @@ describe('lección hablada', () => {
     expect(await screen.findByText(/\(2 de 3\)/)).toBeInTheDocument();
     await speakOnce(user, /^Intentarlo otra vez$/);
     expect(await screen.findByText(/Sin puntos esta vez/)).toBeInTheDocument();
-    expect(screen.getByText(/Escucha y repite · 1 de 12/)).toBeInTheDocument();
+    expect(screen.getByText(/Escucha y repite · 1 de 18/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Siguiente' }));
-    expect(screen.getByText(/Escucha y repite · 2 de 12/)).toBeInTheDocument();
+    expect(screen.getByText(/Escucha y repite · 2 de 18/)).toBeInTheDocument();
     expect(loadProgress().xp).toBe(0);
   });
 
@@ -139,7 +152,12 @@ describe('lección hablada', () => {
     const user = userEvent.setup();
     show(`/traductor/aprender/${lesson.id}`);
     await user.click(screen.getByRole('button', { name: 'Empezar' }));
-    for (let i = 0; i < 12; i++) await user.click(screen.getByRole('button', { name: /Saltar/ }));
+    for (let i = 0; i < steps.length; i++) {
+      if (isPick(steps[i]!)) {
+        await answer(user, i, false);
+        await user.click(screen.getByRole('button', { name: 'Siguiente' }));
+      } else await user.click(screen.getByRole('button', { name: /Saltar/ }));
+    }
     expect(await screen.findByText(/Hace falta acertar al menos el 60 %/)).toBeInTheDocument();
     expect(loadProgress().lessons[lesson.id]).toBeUndefined();
     expect(state.heard).not.toHaveBeenCalled();
@@ -149,19 +167,26 @@ describe('lección hablada', () => {
     const user = userEvent.setup();
     show(`/traductor/aprender/${lesson.id}`);
     await user.click(screen.getByRole('button', { name: 'Empezar' }));
-    for (let i = 0; i < 6; i++) await user.click(screen.getByRole('button', { name: /Saltar/ }));
-    expect(screen.getByText(/Dilo en japonés · 7 de 12/)).toBeInTheDocument();
-    const target = steps[6]!.item;
+    for (let i = 0; i < 12; i++) {
+      if (isPick(steps[i]!)) {
+        await answer(user, i);
+        await user.click(screen.getByRole('button', { name: 'Siguiente' }));
+      } else await user.click(screen.getByRole('button', { name: /Saltar/ }));
+    }
+    expect(screen.getByText(/Dilo en japonés · 13 de 18/)).toBeInTheDocument();
+    const target = steps[12]!.item;
     expect(screen.getByText(target.es)).toBeInTheDocument();
     expect(screen.queryByText(target.ja)).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Ver pista/ }));
     expect(screen.getByText(target.ja)).toBeInTheDocument();
   });
 
-  it('sin código de pareja no deja hacer la lección y una lección inexistente da error', () => {
+  it('sin código de pareja solo ofrece practicar sin voz, y una lección inexistente da error', () => {
     state.shared = false;
     const first = show(`/traductor/aprender/${lesson.id}`);
     expect(screen.getByText(/solo se activan con el código de pareja/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Empezar' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Empezar sin voz/ })).toBeInTheDocument();
     first.unmount();
     show('/traductor/aprender/no-existe');
     expect(screen.getByRole('alert')).toHaveTextContent('Esa lección no existe');
@@ -187,5 +212,56 @@ describe('lección hablada', () => {
     fireEvent.click(mic);
     expect(await screen.findByRole('button', { name: 'Terminar' })).toBeInTheDocument();
     expect(state.started).toBe(1);
+  });
+
+  it('sin voz se completa entera eligiendo, sin micrófono ni IA', async () => {
+    state.shared = false;
+    const silent = buildSteps(lesson, { voice: false });
+    const user = userEvent.setup();
+    show(`/traductor/aprender/${lesson.id}`);
+    await user.click(screen.getByRole('button', { name: /Empezar sin voz/ }));
+    for (const st of silent) {
+      if (!isPick(st)) throw new Error('sin voz solo hay ejercicios de elegir');
+      await user.click(screen.getByRole('button', { name: st.answer }));
+      expect(await screen.findByText(/¡Correcto!/)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Siguiente' }));
+    }
+    expect(await screen.findByText('¡Lección superada!')).toBeInTheDocument();
+    expect(screen.getByText(/\+60 puntos/)).toBeInTheDocument();
+    expect(state.heard).not.toHaveBeenCalled();
+    expect(state.started).toBe(0);
+  });
+
+  it('elegir mal enseña la respuesta buena y no da puntos', async () => {
+    const user = userEvent.setup();
+    show(`/traductor/aprender/${lesson.id}`);
+    await user.click(screen.getByRole('button', { name: /Sin voz/ }));
+    const st = buildSteps(lesson, { voice: false })[0]!;
+    if (!isPick(st)) throw new Error('debería ser de elegir');
+    const wrong = st.options.find((o) => o !== st.answer)!;
+    await user.click(screen.getByRole('button', { name: wrong }));
+    expect(screen.getByRole('status')).toHaveTextContent(`Era «${st.answer}»`);
+    for (const o of st.options) expect(screen.getByRole('button', { name: o })).toBeDisabled();
+  });
+
+  it('«Seguir sin voz» pasa lo que queda a ejercicios de elegir', async () => {
+    const user = userEvent.setup();
+    show(`/traductor/aprender/${lesson.id}`);
+    await user.click(screen.getByRole('button', { name: 'Empezar' }));
+    await user.click(screen.getByRole('button', { name: 'Seguir sin voz' }));
+    expect(screen.getByText(/¿Qué significa\? · 1 de 18/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Hablar' })).not.toBeInTheDocument();
+  });
+
+  it('si la IA no oye nada o se inventa una frase, no gasta intento', async () => {
+    state.heard.mockResolvedValueOnce('ご視聴ありがとうございました').mockResolvedValueOnce(lesson.items[0]!.ja);
+    const user = userEvent.setup();
+    show(`/traductor/aprender/${lesson.id}`);
+    await user.click(screen.getByRole('button', { name: 'Empezar' }));
+    await speakOnce(user, /^Hablar$/);
+    expect(await screen.findByText(/No cuenta como intento/)).toBeInTheDocument();
+    await speakOnce(user, /^Intentarlo otra vez$/);
+    // Acierta «a la primera» porque el intento anterior no contó: 10 puntos, no 5.
+    expect(await screen.findByText(/¡Muy bien!.*\+10 puntos/)).toBeInTheDocument();
   });
 });
